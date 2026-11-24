@@ -15,6 +15,10 @@ Automated compliance and depth checker for this skill repository.
 - Ensures supporting reference files have valid frontmatter (`description`, `tags`) and sufficient line depth (>40 lines).
 - Guarantees no placeholder boilerplate or empty templates remain in `references/`.
 - Validates schema alignment between findings and report templates.
+- Checks SKILL.md routing consistency for all ten reference files, including the four security references.
+- Checks OWASP Top 10 2025, API Top 10 2023, LLM 2026, and agentic 2026 category coverage.
+- Checks canonical ownership of security checks, security finding fields, and tool-status values.
+- Checks markdown hygiene (trailing whitespace, tabs, balanced code fences) and backward compatibility.
 
 ### Usage
 
