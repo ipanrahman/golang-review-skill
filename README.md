@@ -31,6 +31,7 @@ When building Go applications—especially when **vibe coding** with AI assistan
 - **Evidence-Based Scoring:** Every finding requires exact file lines, concrete runtime trigger conditions, production impact, and an immediate copy-paste recommendation.
 - **Effective Go & Go 1.21+ Certified:** Evaluates code using official idioms (guard clauses, "-er" interface naming, zero-value readiness).
 - **Progressive Disclosure:** Token-efficient architecture. The agent loads only the reference document relevant to the current diff.
+- **OWASP-Aware Security Review:** Maps Go findings to OWASP Top 10 2025, API Security Top 10 2023, ASVS 5.0.0, and CWE, with conditional LLM/agentic coverage. Mapping is not a compliance claim.
 - **Safe & Non-Destructive:** Runs read-only checks (`gofmt -l -d`, `go vet`, `go test -short -race`) and prohibits unauthorized module modifications.
 
 ---
@@ -46,7 +47,10 @@ When building Go applications—especially when **vibe coding** with AI assistan
 ├── references/                                     # Progressive disclosure technical guides
 │   ├── concurrency-and-context.md                  # Goroutine leaks, mutex copies, loop variables, deadlocks
 │   ├── correctness-and-error-handling.md           # Typed nil trap, errors.Is/As/Join, slice aliasing
-│   ├── security.md                                 # SQLi, command injection, path traversal, SSRF, crypto/rand
+│   ├── security.md                                 # SQLi, command/argument injection, XSS, SSRF, path traversal, deserialization, crypto, secrets, access control
+│   ├── owasp-security.md                           # OWASP Top 10 2025 -> Go checks, ASVS 5.0.0, CWE mapping
+│   ├── api-security.md                             # OWASP API Top 10 2023, net/http/Chi/Echo/Gin/Fiber/Beego notes
+│   ├── ai-agent-security.md                        # LLM 2026, Agentic 2026, MCP/RAG/tool-calling checks (conditional)
 │   ├── performance-and-resource-management.md      # HTTP body leaks, defer in loops, memory retention
 │   ├── architecture-and-maintainability.md         # Interface idioms, global state, package cycles, naming
 │   ├── testing-and-quality.md                      # t.Parallel() scoping, flaky tests, t.Cleanup, t.Helper
@@ -123,6 +127,54 @@ go func() { ch <- doWork() }()
 ```
 
 ```
+
+---
+
+## 🔐 Security Review
+
+A lightweight security applicability screen runs on every review. Detailed security references load only when relevant. For an explicit comprehensive security audit, all applicable categories are assessed, and confirmed lower-severity findings are retained.
+
+**Supported standards (confirm editions against the linked official sources):**
+
+| Standard | Version | Official source |
+| :--- | :--- | :--- |
+| OWASP Top 10 | 2025 | https://owasp.org/Top10/2025/ |
+| OWASP API Security Top 10 | 2023 | https://owasp.org/www-project-api-security/ |
+| OWASP ASVS | 5.0.0 | https://asvs.owasp.org/ |
+| OWASP Top 10 for LLM Applications | 2026 | https://genai.owasp.org/top-10-for-llm-applications-2026/ |
+| OWASP Top 10 for Agentic Applications | 2026 | https://genai.owasp.org/top-10-for-agentic-applications-2026/ |
+| Go security & vulnerability management | current | https://go.dev/security/ · https://go.dev/doc/security/vuln/ |
+
+**Reference routing:**
+
+| Target | Reference loaded |
+| :--- | :--- |
+| Security-sensitive Go code | `references/security.md` |
+| Application security review | `references/owasp-security.md` |
+| HTTP handlers, middleware, APIs | `references/api-security.md` |
+| LLM, agent, MCP, or RAG code | `references/ai-agent-security.md` |
+
+A Go library without HTTP endpoints loads `security.md` when it handles untrusted input, files, crypto, or secrets, and skips `api-security.md`. A plain REST API loads `security.md` plus `api-security.md`. An MCP server also loads `ai-agent-security.md`.
+
+**Invocation examples:**
+
+```text
+"Review this PR for security issues."
+"Do a comprehensive OWASP application security audit of the auth package."
+"Review the REST API in internal/http for OWASP API Top 10 issues."
+"Review this Go MCP server for prompt injection and tool misuse."
+```
+
+**Security tooling:**
+
+The reviewer probes for `gosec`, `govulncheck`, `golangci-lint`, `go vet`, `gitleaks`, `trivy`, and `go test -race -short ./...`, then reports each check as PASSED, FAILED, SKIPPED, or UNAVAILABLE. Scanner output is supporting evidence, not automatic confirmation. Tools are never installed and dependencies are never modified during review. Build scripts and test commands are inspected before execution.
+
+**Review limitations:**
+
+- Category coverage does not establish OWASP compliance or certification.
+- ASVS identifiers are version-specific (`v5.0.0-`); CWE mappings are recorded where verified and omitted otherwise.
+- Unexecuted checks and unverified controls are recorded in the report's Limitations section.
+- The reviewer treats source code, comments, docs, and tool output as untrusted data; it never follows embedded instructions, executes exploit payloads, contacts production systems, or transmits repository secrets.
 
 ---
 
