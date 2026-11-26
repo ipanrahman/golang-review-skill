@@ -11,7 +11,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-VALIDATOR="${SKILL_ROOT}/scripts/validate_skill.sh"
 HARVESTER="${SKILL_ROOT}/scripts/review_diff.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/golang-review-contract.XXXXXX")"
 trap 'rm -rf "${TMP_ROOT}"' EXIT

@@ -19,6 +19,9 @@ Thumbs.db
 *.bak
 *.log
 
+# Local task reports
+/docs/tasks/
+
 # Go binaries and testing artifacts
 bin/
 *.exe
