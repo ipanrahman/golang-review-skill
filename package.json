@@ -1,25 +1,27 @@
 {
   "name": "golang-review",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Evidence-based Go code review agent skill with progressive-disclosure references and a read-only diff harvester.",
+  "license": "MIT",
+  "keywords": [
+    "go",
+    "golang",
+    "code-review",
+    "agent-skill",
+    "security",
+    "owasp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ipanrahman/golang-review-skill.git"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "bash scripts/test_skill_contract.sh",
+    "validate": "bash scripts/validate_skill.sh",
     "lint:md": "markdownlint '**/*.md'",
     "lint:md:fix": "markdownlint --fix '**/*.md'",
     "prepare": "husky"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "^11.0.4",
-      "onFail": "download"
-    }
-  },
-  "type": "module",
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
