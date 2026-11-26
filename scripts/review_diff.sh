@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # review_diff.sh
-# Automated, read-only static analysis and AST heuristic harvester for Go code reviews.
-# Designed for developers and AI agents running golang-review-skill.
+# Read-only evidence harvester for Go code reviews.
+#
+# Modes:
+#   diff (default)  Scan changed and untracked Go files against a git ref.
+#   --all|--full    Scan every tracked Go file (full audit, no truncation).
+#
+# Deterministic checks (gofmt, go vet) set the exit status. Regex pattern hits
+# are heuristic candidates only; they never set the exit status and no AST
+# analysis is performed. Exit 0 = no deterministic failure, 1 = deterministic
+# check failed, 2 = usage or repository/ref error.
 # ==============================================================================
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 RED='\033[0;31m'
@@ -17,131 +24,281 @@ BLUE='\033[0;34m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-TARGET_REF="${1:-HEAD}"
+usage() {
+    cat <<'EOF'
+Usage: review_diff.sh [--all|--full] [ref]
 
-echo -e "${BOLD}==========================================================${NC}"
-echo -e "${BOLD}  golang-review: Automated Diff Analysis Harvester       ${NC}"
-echo -e "${BOLD}  Target Ref: ${TARGET_REF}${NC}"
-echo -e "${BOLD}==========================================================${NC}"
+  (no args)   diff mode: changed and untracked .go/go.mod files vs HEAD
+  [ref]       diff mode: changed and untracked .go/go.mod files vs <ref>
+  --all       full audit: every tracked .go/go.mod file, no truncation
+  -h, --help  show this help
 
-# 1. Detect Go Version from go.mod
-GO_VERSION="unknown"
-if [ -f "${REPO_ROOT}/go.mod" ]; then
-    GO_VERSION=$(grep -E '^go [0-9]+\.[0-9]+' "${REPO_ROOT}/go.mod" | awk '{print $2}' || echo "unknown")
-fi
-echo -e "${BLUE}[INFO]${NC} Detected Go Directive: ${BOLD}${GO_VERSION}${NC}"
+Diff mode never expands into a full audit when the diff is empty.
+EOF
+}
 
-if [ "${GO_VERSION}" != "unknown" ]; then
-    MAJOR=$(echo "${GO_VERSION}" | cut -d. -f1)
-    MINOR=$(echo "${GO_VERSION}" | cut -d. -f2)
-    if [ "${MAJOR}" -eq 1 ] && [ "${MINOR}" -ge 22 ]; then
-        echo -e "${GREEN}[NOTE]${NC} Go >= 1.22 detected: Loop variables have per-iteration scope. Do NOT flag for loop variable captures."
-    else
-        echo -e "${YELLOW}[NOTE]${NC} Go < 1.22 detected: Watch out for loop variable capture in goroutines and t.Parallel() subtests."
-    fi
-fi
-
-# 2. Extract Changed Go Files
-echo ""
-echo -e "${BLUE}[INFO]${NC} Identifying changed Go files..."
-CHANGED_FILES=()
-if git rev-parse --verify "${TARGET_REF}" >/dev/null 2>&1; then
-    # Diff against ref or staged/unstaged
-    if [ "${TARGET_REF}" = "HEAD" ]; then
-        # Check both staged and unstaged
-        while IFS= read -r file; do
-            [ -n "$file" ] && CHANGED_FILES+=("$file")
-        done < <(git diff --name-only HEAD | grep -E '\.go$|go\.mod$' || true)
-    else
-        while IFS= read -r file; do
-            [ -n "$file" ] && CHANGED_FILES+=("$file")
-        done < <(git diff --name-only "${TARGET_REF}" | grep -E '\.go$|go\.mod$' || true)
-    fi
-fi
-
-if [ ${#CHANGED_FILES[@]} -eq 0 ]; then
-    echo -e "${YELLOW}[WARN]${NC} No changed Go files detected against ${TARGET_REF}. Inspecting all tracked Go files in workspace..."
-    while IFS= read -r file; do
-        [ -n "$file" ] && CHANGED_FILES+=("$file")
-    done < <(git ls-files '*.go' 'go.mod' | head -n 30 || true)
-fi
-
-echo -e "${GREEN}[OK]${NC} Found ${#CHANGED_FILES[@]} relevant file(s) for review."
-for f in "${CHANGED_FILES[@]}"; do
-    echo "  - $f"
+MODE="diff"
+REF=""
+REF_SET=0
+for arg in "$@"; do
+    case "${arg}" in
+        --all|--full) MODE="full" ;;
+        -h|--help) usage; exit 0 ;;
+        -*)
+            echo -e "${RED}[ERROR]${NC} Unknown option: ${arg}" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            if [[ "${REF_SET}" -eq 1 ]]; then
+                echo -e "${RED}[ERROR]${NC} Only one ref argument is allowed (got '${REF}' and '${arg}')." >&2
+                exit 2
+            fi
+            REF="${arg}"
+            REF_SET=1
+            ;;
+    esac
 done
 
-# 3. Deterministic Formatting Verification (gofmt)
-echo ""
-echo -e "${BLUE}[INFO]${NC} Running non-destructive formatting check (gofmt -d)..."
-FORMAT_ISSUES=0
-for f in "${CHANGED_FILES[@]}"; do
-    if [[ "$f" =~ \.go$ ]] && [ -f "$f" ]; then
-        DIFF_OUT=$(gofmt -d "$f" 2>&1 || true)
-        if [ -n "$DIFF_OUT" ]; then
-            echo -e "${RED}[FAIL]${NC} Formatting discrepancy in: $f"
-            echo "$DIFF_OUT" | head -n 20
-            FORMAT_ISSUES=$((FORMAT_ISSUES + 1))
-        fi
-    fi
-done
-if [ $FORMAT_ISSUES -eq 0 ]; then
-    echo -e "${GREEN}[PASS]${NC} All analyzed files adhere strictly to standard gofmt."
+if [[ "${MODE}" == "full" && "${REF_SET}" -eq 1 ]]; then
+    echo -e "${RED}[ERROR]${NC} --all cannot be combined with a ref argument." >&2
+    exit 2
+fi
+[[ "${REF_SET}" -eq 1 ]] || REF="HEAD"
+
+if ! git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo -e "${RED}[ERROR]${NC} Not inside a Git repository: ${REPO_ROOT}" >&2
+    exit 2
 fi
 
-# 4. Standard Compiler Static Analysis (go vet)
-echo ""
-echo -e "${BLUE}[INFO]${NC} Running go vet..."
-if command -v go >/dev/null 2>&1 && [ -f "${REPO_ROOT}/go.mod" ]; then
-    VET_OUT=$(go vet ./... 2>&1 || true)
-    if [ -n "$VET_OUT" ]; then
-        echo -e "${YELLOW}[WARN]${NC} go vet reported issues:"
-        echo "$VET_OUT"
+FAIL_STATUS=0
+record_failure() {
+    local status="$1"
+    if [[ "${status}" -ge 1 && "${status}" -le 125 ]]; then
+        FAIL_STATUS="${status}"
     else
-        echo -e "${GREEN}[PASS]${NC} go vet produced 0 errors."
-    fi
-else
-    echo -e "${YELLOW}[SKIP]${NC} go command or go.mod not found. Skipping go vet."
-fi
-
-# 5. Security & Concurrency Pattern Harvester (Diff Regex Scan)
-echo ""
-echo -e "${BLUE}[INFO]${NC} Scanning changes for high-risk runtime anti-patterns..."
-DIFF_CONTENT=$(git diff "${TARGET_REF}" -- '*.go' 2>/dev/null || git diff HEAD -- '*.go' 2>/dev/null || true)
-
-check_pattern() {
-    local pattern="$1"
-    local category="$2"
-    local warning="$3"
-    if echo "$DIFF_CONTENT" | grep -E "^\+.*${pattern}" >/dev/null 2>&1; then
-        echo -e "${YELLOW}[TRIGGER]${NC} [${category}] ${warning}"
+        FAIL_STATUS=1
     fi
 }
 
-check_pattern "make\(chan [a-zA-Z0-9_\*]+\)" "GR-CONC" "Unbuffered channel creation detected. Ensure reader cannot return early or use buffer of 1."
-check_pattern "defer .*\.Close\(\)" "GR-RES" "Deferred Close() detected. Verify error is not ignored on write streams, or resp is not nil before defer."
-check_pattern "fmt\.Sprintf\(.*(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)" "GR-SEC" "Potential raw SQL formatting detected. Verify parameterized queries."
-check_pattern "exec\.Command\(\"(sh|bash|zsh)\"" "GR-SEC" "Shell interpreter invocation detected. Prefer direct binary arguments to avoid command injection."
-check_pattern "http\.ListenAndServe\(" "GR-RES" "Default http.ListenAndServe without timeouts detected. Prefer http.Server with ReadHeaderTimeout."
-check_pattern "slog\.(Info|Error|Warn|Debug)\(.*(password|token|secret|apiKey)" "GR-SEC" "Potential sensitive credential logging detected in slog call."
+echo -e "${BOLD}==========================================================${NC}"
+echo -e "${BOLD}  golang-review: read-only evidence harvester${NC}"
+if [[ "${MODE}" == "full" ]]; then
+    echo -e "${BOLD}  Mode: FULL AUDIT (all tracked Go files)${NC}"
+else
+    echo -e "${BOLD}  Mode: DIFF (ref: ${REF})${NC}"
+fi
+echo -e "${BOLD}  Repository: ${REPO_ROOT}${NC}"
+echo -e "${BOLD}==========================================================${NC}"
 
-# 5b. Advanced Runtime Pattern Harvester (Iterator, os.Root, Struct Alignment, Tx Rollback)
+# ------------------------------------------------------------------------------
+# 1. Go version directive (the go.mod language version is the primary signal)
+# ------------------------------------------------------------------------------
+GO_VERSION="unknown"
+if [[ -f "${REPO_ROOT}/go.mod" ]]; then
+    GO_VERSION="$(awk '$1 == "go" && $2 ~ /^[0-9]+\.[0-9]+/ { print $2; exit }' "${REPO_ROOT}/go.mod")"
+    [[ -n "${GO_VERSION}" ]] || GO_VERSION="unknown"
+fi
+echo -e "${BLUE}[INFO]${NC} Go directive from go.mod: ${BOLD}${GO_VERSION}${NC}"
+
+version_ge() {
+    local actual="$1" wanted="$2"
+    [[ "${actual}" != "unknown" ]] || return 1
+    local a_major="${actual%%.*}" a_minor="${actual#*.}"
+    local w_major="${wanted%%.*}" w_minor="${wanted#*.}"
+    a_minor="${a_minor%%.*}"; w_minor="${w_minor%%.*}"
+    [[ "${a_major}" =~ ^[0-9]+$ && "${a_minor}" =~ ^[0-9]+$ ]] || return 1
+    (( 10#${a_major} > 10#${w_major} || (10#${a_major} == 10#${w_major} && 10#${a_minor} >= 10#${w_minor}) ))
+}
+
+if [[ "${GO_VERSION}" != "unknown" ]]; then
+    if version_ge "${GO_VERSION}" "1.22"; then
+        echo -e "${GREEN}[NOTE]${NC} Language semantics (go directive >= 1.22): loop variables have per-iteration scope; do not flag captures."
+    else
+        echo -e "${YELLOW}[NOTE]${NC} Language semantics (go directive < 1.22): check loop variable captures in goroutines and t.Parallel() subtests."
+    fi
+    if version_ge "${GO_VERSION}" "1.23"; then
+        echo -e "${GREEN}[NOTE]${NC} API availability (toolchain >= 1.23): iter.Seq/iter.Seq2 exist; check yield handling."
+    fi
+    if version_ge "${GO_VERSION}" "1.27"; then
+        echo -e "${GREEN}[NOTE]${NC} Runtime compatibility (go directive >= 1.27): timer channels are always unbuffered. asynctimerchan was removed in Go 1.27 and GODEBUG=asynctimerchan=1 is rejected by the go command; do not recommend it."
+    elif version_ge "${GO_VERSION}" "1.23"; then
+        echo -e "${GREEN}[NOTE]${NC} Runtime compatibility (go directive >= 1.23.0): unreferenced time.NewTimer/NewTicker values are GC-collected, and time.Tick is collectable on these modules."
+        echo -e "${YELLOW}[NOTE]${NC} GODEBUG=asynctimerchan=1 is supported only on toolchains 1.23-1.26; it is removed on Go 1.27+ and must not be recommended there."
+    else
+        echo -e "${YELLOW}[NOTE]${NC} Runtime compatibility (go directive < 1.23): unstopped timers and tickers, including time.Tick, can retain resources and timer channels are buffered."
+    fi
+    if version_ge "${GO_VERSION}" "1.24"; then
+        echo -e "${GREEN}[NOTE]${NC} API availability (toolchain >= 1.24): os.Root/os.OpenRoot are available; prefer them for untrusted filesystem paths."
+    fi
+else
+    echo -e "${YELLOW}[NOTE]${NC} No go.mod go directive found; version-dependent gates were not applied."
+fi
+
+# ------------------------------------------------------------------------------
+# 2. File selection
+# ------------------------------------------------------------------------------
+FILES=()
+SKIPPED=()
+UNTRACKED=()
+add_file() {
+    local f="$1"
+    [[ -n "${f}" ]] || return 0
+    if [[ ${#FILES[@]} -gt 0 ]]; then
+        local existing
+        for existing in "${FILES[@]}"; do
+            [[ "${existing}" == "${f}" ]] && return 0
+        done
+    fi
+    FILES+=("${f}")
+}
+
+if [[ "${MODE}" == "diff" ]]; then
+    if ! git -C "${REPO_ROOT}" rev-parse --verify --quiet "${REF}^{commit}" >/dev/null 2>&1; then
+        echo -e "${RED}[ERROR]${NC} Invalid or missing ref '${REF}'. No files were scanned." >&2
+        exit 2
+    fi
+    while IFS= read -r f; do add_file "${f}"; done < <(
+        git -C "${REPO_ROOT}" diff --name-only "${REF}" -- '*.go' 'go.mod' || true
+    )
+    while IFS= read -r f; do
+        [[ -n "${f}" ]] && UNTRACKED+=("${f}") && add_file "${f}"
+    done < <(
+        git -C "${REPO_ROOT}" ls-files --others --exclude-standard -- '*.go' || true
+    )
+else
+    while IFS= read -r f; do add_file "${f}"; done < <(
+        git -C "${REPO_ROOT}" ls-files -- '*.go' 'go.mod' || true
+    )
+fi
+
+IN_SCOPE=()
+for f in "${FILES[@]}"; do
+    if [[ -f "${REPO_ROOT}/${f}" ]]; then
+        IN_SCOPE+=("${f}")
+    else
+        SKIPPED+=("${f}")
+    fi
+done
+
 echo ""
-echo -e "${BLUE}[INFO]${NC} Scanning for Go 1.23+/1.24+ runtime anti-patterns..."
+echo -e "${BLUE}[INFO]${NC} Files in scope: ${#IN_SCOPE[@]}"
+for f in "${IN_SCOPE[@]}"; do echo "  - ${f}"; done
+if [[ ${#SKIPPED[@]} -gt 0 ]]; then
+    echo -e "${YELLOW}[INFO]${NC} Files skipped (no longer present): ${#SKIPPED[@]}"
+    for f in "${SKIPPED[@]}"; do echo "  - ${f} (deleted)"; done
+fi
 
-check_pattern "func\(yield func\([^)]+\) bool\)" "GR-CONC" "Iterator (iter.Seq) definition detected. Verify yield return value is checked: 'if !yield(v) { return }'."
-check_pattern "yield\([^)]+\)" "GR-CONC" "Yield call detected. Ensure caller checks return value and returns on false."
-check_pattern "os\.OpenRoot\(" "GR-SEC" "os.Root usage detected (Go 1.24+). Verify untrusted paths use root.Open() for kernel-level sandboxing."
-check_pattern "filepath\.Clean\(|filepath\.Rel\(" "GR-SEC" "Lexical path sanitization (filepath.Clean/Rel) detected. Consider os.Root (Go 1.24+) for TOCTOU-proof containment."
-check_pattern "db\.BeginTx\(|db\.Begin\(" "GR-RES" "Transaction started. Verify 'defer tx.Rollback()' immediately follows BeginTx for guaranteed cleanup."
-check_pattern "tx\.Commit\(\)" "GR-RES" "Transaction commit detected. Ensure deferred Rollback() precedes it (safe no-op idiom)."
-check_pattern "type [A-Z][a-zA-Z0-9]* struct \{" "GR-PERF" "Struct definition detected. Consider field ordering: 8-byte (int64, uint64, pointer) first, then 4-byte, 2-byte, 1-byte to minimize padding."
-check_pattern "ReadHeaderTimeout" "GR-RES" "ReadHeaderTimeout explicitly set. Verify ReadTimeout, WriteTimeout, IdleTimeout are also configured."
-check_pattern "sync\.OnceValue|sync\.OnceValues" "GR-CONC" "sync.OnceValue/OnceValues detected (Go 1.21+). Idiomatic for thread-safe lazy init with return values."
-check_pattern "iter\.Seq|iter\.Seq2" "GR-CONC" "iter.Seq/Seq2 type usage detected. Ensure iterator implementations respect yield contract."
+if [[ "${MODE}" == "diff" && ${#IN_SCOPE[@]} -eq 0 ]]; then
+    echo -e "${YELLOW}[INFO]${NC} Empty diff: no changed or untracked Go files against '${REF}'."
+    echo -e "${YELLOW}[INFO]${NC} Diff mode does not substitute a full audit. Files scanned: 0. No checks reported as PASSED."
+    echo -e "${BOLD}==========================================================${NC}"
+    exit 0
+fi
+
+# ------------------------------------------------------------------------------
+# 3. gofmt (probe availability; report FAILED distinctly from UNAVAILABLE)
+# ------------------------------------------------------------------------------
+echo ""
+if command -v gofmt >/dev/null 2>&1; then
+    echo -e "${BLUE}[INFO]${NC} Running gofmt -d on ${#IN_SCOPE[@]} file(s)..."
+    FORMAT_FAILURES=0
+    for f in "${IN_SCOPE[@]}"; do
+        [[ "${f}" == *.go ]] || continue
+        if out="$(gofmt -d "${REPO_ROOT}/${f}" 2>&1)"; then
+            if [[ -n "${out}" ]]; then
+                echo -e "${RED}[FAILED]${NC} Formatting discrepancy: ${f}"
+                printf '%s\n' "${out}" | head -n 20
+                FORMAT_FAILURES=$((FORMAT_FAILURES + 1))
+                record_failure 1
+            else
+                echo -e "${GREEN}[PASSED]${NC} gofmt: ${f}"
+            fi
+        else
+            status=$?
+            echo -e "${RED}[FAILED]${NC} gofmt could not parse ${f} (exit ${status})"
+            printf '%s\n' "${out}" | head -n 20
+            FORMAT_FAILURES=$((FORMAT_FAILURES + 1))
+            record_failure "${status}"
+        fi
+    done
+    if [[ "${FORMAT_FAILURES}" -eq 0 ]]; then
+        echo -e "${GREEN}[PASSED]${NC} gofmt reported no discrepancies in scanned files."
+    fi
+else
+    echo -e "${YELLOW}[UNAVAILABLE]${NC} gofmt: command not found; formatting check not executed."
+fi
+
+# ------------------------------------------------------------------------------
+# 4. go vet
+# ------------------------------------------------------------------------------
+echo ""
+if ! command -v go >/dev/null 2>&1; then
+    echo -e "${YELLOW}[UNAVAILABLE]${NC} go vet: 'go' command not found; check not executed."
+elif [[ ! -f "${REPO_ROOT}/go.mod" ]]; then
+    echo -e "${YELLOW}[UNAVAILABLE]${NC} go vet: no go.mod in ${REPO_ROOT}; check not executed."
+else
+    echo -e "${BLUE}[INFO]${NC} Running go vet ./..."
+    if out="$(cd "${REPO_ROOT}" && go vet ./... 2>&1)"; then
+        if [[ -n "${out}" ]]; then
+            echo -e "${RED}[FAILED]${NC} go vet printed diagnostics (exit 0):"
+            printf '%s\n' "${out}"
+            record_failure 1
+        else
+            echo -e "${GREEN}[PASSED]${NC} go vet: 0 diagnostics."
+        fi
+    else
+        status=$?
+        echo -e "${RED}[FAILED]${NC} go vet exited ${status}:"
+        printf '%s\n' "${out}"
+        record_failure "${status}"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5. Regex heuristic candidates (not AST analysis, not proof)
+# ------------------------------------------------------------------------------
+echo ""
+echo -e "${BLUE}[INFO]${NC} Regex heuristic scan (candidates only; no AST analysis)..."
+SCAN_CONTENT=""
+if [[ "${MODE}" == "diff" ]]; then
+    SCAN_CONTENT="$(git -C "${REPO_ROOT}" diff "${REF}" -- '*.go' 2>/dev/null || true)"
+    for f in "${UNTRACKED[@]}"; do
+        [[ -f "${REPO_ROOT}/${f}" ]] && SCAN_CONTENT+=$'\n'"$(sed 's/^/+/' "${REPO_ROOT}/${f}")"
+    done
+else
+    for f in "${IN_SCOPE[@]}"; do
+        [[ "${f}" == *.go && -f "${REPO_ROOT}/${f}" ]] && SCAN_CONTENT+=$'\n'"$(sed 's/^/+/' "${REPO_ROOT}/${f}")"
+    done
+fi
+
+check_pattern() {
+    local pattern="$1" category="$2" warning="$3"
+    if printf '%s\n' "${SCAN_CONTENT}" | grep -E "^\+.*${pattern}" >/dev/null 2>&1; then
+        echo -e "${YELLOW}[CANDIDATE]${NC} [${category}] ${warning}"
+    fi
+}
+
+check_pattern "make\([[:space:]]*chan[[:space:]]+[^,)]+[[:space:]]*\)" "GR-CONC" "Unbuffered channel creation; verify the sender cannot block after caller return."
+check_pattern "defer .*\.Close\(\)" "GR-RES" "Deferred Close(); verify writer flush errors and nil receivers before defer."
+check_pattern "fmt\.Sprintf\(.*(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)" "GR-SEC" "Possible raw SQL formatting; verify parameterization."
+check_pattern "exec\.Command\(\"(sh|bash|zsh)\"" "GR-SEC" "Shell interpreter invocation; prefer direct binary arguments."
+check_pattern "http\.ListenAndServe\(" "GR-RES" "Default server without timeouts; prefer http.Server with ReadHeaderTimeout."
+check_pattern "slog\.(Info|Error|Warn|Debug)\(.*(password|token|secret|apiKey)" "GR-SEC" "Possible credential logging in slog call."
+check_pattern "func\(yield func\([^)]+\) bool\)" "GR-CONC" "iter.Seq definition; verify the yield return value is checked."
+check_pattern "yield\([^)]+\)" "GR-CONC" "Yield call; verify caller returns on false."
+check_pattern "os\.OpenRoot\(" "GR-SEC" "os.Root usage (Go 1.24+); verify untrusted paths use root.Open()."
+check_pattern "filepath\.Clean\(|filepath\.Rel\(" "GR-SEC" "Lexical path sanitization; consider os.Root (Go 1.24+) for containment."
+check_pattern "db\.Begin(Tx)?\(" "GR-RES" "Transaction started; verify deferred Rollback() immediately follows."
+check_pattern "type [A-Z][a-zA-Z0-9]* struct \{" "GR-PERF" "Struct definition; consider field ordering on high-volume 64-bit types."
+check_pattern "sync\.OnceValue|sync\.OnceValues" "GR-CONC" "sync.OnceValue/OnceValues (Go 1.21+); idiomatic lazy initialization."
+check_pattern "iter\.Seq|iter\.Seq2" "GR-CONC" "iter.Seq usage; verify the yield contract."
+
+echo -e "${YELLOW}[INFO]${NC} Heuristic candidates require manual verification in code; they do not set the exit status."
 
 echo ""
 echo -e "${BOLD}==========================================================${NC}"
-echo -e "${GREEN}Diff Analysis Harvest Complete.${NC}"
-echo -e "${BOLD}Use the output above as deterministic evidence for your code review.${NC}"
+echo -e "${GREEN}Evidence harvest complete.${NC} Mode: ${MODE}. Files scanned: ${#IN_SCOPE[@]}."
+echo -e "${BOLD}Use deterministic CHECK results as evidence; treat CANDIDATE lines as leads.${NC}"
 echo -e "${BOLD}==========================================================${NC}"
+exit "${FAIL_STATUS}"
