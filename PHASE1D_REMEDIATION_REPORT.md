@@ -26,7 +26,7 @@ Phase 1D-specific corrections:
 
 4. **Harvester.** Emits distinct runtime notes for the 1.22, 1.23–1.26, and 1.27+ bands instead of a single "check asynctimerchan" note.
 
-5. **Reports.** The Phase 1C remediation report (left untracked by request) now contains an explicit status table for the eight Phase 1B findings and updated test counts.
+5. **Reports.** `PHASE1C_REMEDIATION_REPORT.md` now contains an explicit status table for the eight Phase 1B findings and updated test counts.
 
 ## 2. Files modified in Phase 1D
 
@@ -40,7 +40,7 @@ Phase 1D-specific corrections:
 | `scripts/validate_skill.sh` | Requires 1.27 band; rejects 1.27 `asynctimerchan=1` availability claims. |
 | `scripts/test_skill_contract.sh` | Seven new cases; total 38. |
 | `scripts/README.md` | Three-band timer documentation. |
-| Phase 1C remediation report (untracked) | Finding status table and corrected test counts. |
+| `PHASE1C_REMEDIATION_REPORT.md` | Finding status table and corrected test counts. |
 | `PHASE1D_REMEDIATION_REPORT.md` | This report (new). |
 
 ## 3. Regression tests added
@@ -81,7 +81,7 @@ NOT APPLICABLE: executing Go 1.27 runtime behavior locally (local toolchain is `
 ## 5. Git state
 
 - Staged files: **0** (`git diff --cached --name-only` empty).
-- Untracked files at the time of writing: PHASE1_REMEDIATION_REPORT.md and PHASE1C_REMEDIATION_REPORT.md.
+- Untracked files: `scripts/test_skill_contract.sh`, `PHASE1_REMEDIATION_REPORT.md`, `PHASE1C_REMEDIATION_REPORT.md`, `PHASE1D_REMEDIATION_REPORT.md`.
 - Modified-but-unstaged files: 18 tracked files listed by `git status --short`.
 - No commit, push, reset, stash, or discard was performed.
 
