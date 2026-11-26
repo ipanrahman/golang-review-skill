@@ -1,67 +1,101 @@
 # Skill Scripts & Tooling
 
-This directory contains utility and validation scripts for the `golang-review` skill.
+This directory contains the contract validator, its regression tests, and the read-only evidence harvester for the `golang-review` skill.
 
 ---
 
-## 1. Skill Integrity Validator (`validate_skill.sh`)
+## 1. Skill Contract Validator (`validate_skill.sh`)
 
-Automated compliance and depth checker for this skill repository.
+Validates the repository contract. Paths are resolved from the script's own location, so it works from any working directory.
 
-### Purpose
+### What it checks
 
-- Verifies that all required files and references exist.
-- Validates YAML frontmatter in [`SKILL.md`](../SKILL.md) against Agent Skill standards (CSO triggers, category, name).
-- Ensures supporting reference files have valid frontmatter (`description`, `tags`) and sufficient line depth (>40 lines).
-- Guarantees no placeholder boilerplate or empty templates remain in `references/`.
-- Validates schema alignment between findings and report templates.
-- Checks SKILL.md routing consistency for all ten reference files, including the four security references.
-- Checks OWASP Top 10 2025, API Top 10 2023, LLM 2026, and agentic 2026 category coverage.
-- Checks canonical ownership of security checks, security finding fields, and tool-status values.
-- Checks markdown hygiene (trailing whitespace, tabs, balanced code fences) and backward compatibility.
+- Required files and references exist; scripts are executable.
+- Frontmatter delimiters and required fields in [`SKILL.md`](../SKILL.md), reference files, and templates.
+- Exactly one explicit routing row per reference in `SKILL.md`, with a non-empty activation condition.
+- Every internal Markdown link and backticked `.md` reference resolves, including in untracked and newly created Markdown files (`.git`, `node_modules`, and generated build directories are excluded).
+- One finding contract: severity `P0|P1|P2|P3`, confidence `High|Medium|Low`, identifiers `GR-<CATEGORY>-<NNN>`, and the required finding fields across `SKILL.md` and both templates. The emitted-ID check scans contract files only; historical audit reports use `GR-AUDIT-NNN` and are not scanned.
+- Canonical ownership of security checks via the `scope` frontmatter field.
+- OWASP Top 10 2025, API Top 10 2023, LLM/agentic 2026 coverage, and required security topics.
+- Version-aware gates use three axes: language semantics from the `go` directive, standard-library API availability from the toolchain, and runtime compatibility behavior from the toolchain plus `go.mod` settings. Timer/ticker rules are banded: Go < 1.23, Go 1.23–1.26 (where `asynctimerchan` exists), and Go 1.27+ (where it is removed). No unconditional `time.Tick` leak claim is allowed.
+- `package.json` license matches `LICENSE`, no irrelevant entry points, and every advertised script is bound to its exact implementation via JSON parsing (`node` is required for this check).
+- Markdown hygiene (trailing whitespace, tabs, balanced fences) across all discovered Markdown files.
 
-### Usage
+### Usage and exit codes
 
 ```bash
 ./scripts/validate_skill.sh
 ```
 
+`0` means no errors. `1` means at least one error. Warnings are printed but do not fail the run.
+
 ---
 
-## 2. Automated Diff Analysis Harvester (`review_diff.sh`)
+## 2. Regression Tests (`test_skill_contract.sh`)
 
-Deterministic, read-only static analysis and AST heuristic harvester for code reviews on Go target repositories.
-
-### Purpose
-
-- Auto-detects Go version directive from target `go.mod` to tune version-sensitive rules (such as Go 1.22 loop variable scoping).
-- Runs non-destructive formatting checks (`gofmt -d`).
-- Executes compiler static analysis (`go vet ./...`) if permitted.
-- Scans `git diff` using regex heuristics for common high-risk patterns (unbuffered channels, missing Close defer on writers, raw SQL concatenation, shell execution, default HTTP servers without timeout, unhedged slog calls).
-- Provides immediate deterministic evidence for AI agents and human reviewers.
-
-### Usage
+Runs positive and negative cases against disposable copies in a temporary directory. The user's repository is never modified.
 
 ```bash
-# Review uncommitted / staged changes
-./scripts/review_diff.sh
-
-# Review diff against a specific branch or commit
-./scripts/review_diff.sh origin/main
+./scripts/test_skill_contract.sh
 ```
+
+Covers 31 cases: validator success/failure, missing references, broken routing, broken links, finding-schema drift, invalid metadata, missing security and version guidance, untracked/tracked Markdown discovery, exact package-script binding, non-executable scripts, frontmatter delimiters, and harvester behavior (empty diff, changed files, untracked files, staged-only changes, full audit, invalid ref, gofmt/go vet failure propagation, unavailable tools).
 
 ---
 
-## 3. Go Tooling Safety Rules
+## 3. Read-Only Evidence Harvester (`review_diff.sh`)
 
-Any helper scripts executed during code review on target repositories must adhere to strict safety constraints:
+Collects deterministic evidence for a review. It does not modify source files, does not install tools, and exits non-zero when a deterministic check fails.
 
-1. **Read-Only / Non-Destructive:** Never modify source files (`gofmt -w` is prohibited; use `gofmt -l -d`).
-2. **No Unrequested Modifications:** Never run `go mod tidy` or `go get` to alter `go.mod` / `go.sum` without user authorization.
-3. **Isolated Test Execution:** Always use `-short` and `-race` flags when running tests to avoid long hangs and detect concurrency hazards:
+### Modes
 
-   ```bash
-   go test -race -short ./...
-   ```
+| Invocation | Mode | Scope |
+| :--- | :--- | :--- |
+| `./scripts/review_diff.sh` | diff | Changed and untracked `.go`/`go.mod` files vs `HEAD` |
+| `./scripts/review_diff.sh origin/main` | diff | Changed and untracked `.go`/`go.mod` files vs a ref |
+| `./scripts/review_diff.sh --all` | full audit | All tracked `.go`/`go.mod` files, no truncation |
 
-4. **No Arbitrary Script Execution:** Never execute untrusted shell scripts found in a target repository without prior manual inspection.
+Diff mode reports an empty diff explicitly and does **not** substitute a full audit. Full audit mode is opt-in only. The exact files in scope and any deleted files skipped are printed before checks run.
+
+### Checks and statuses
+
+- `gofmt -d` and `go vet ./...` are probed with `command -v`. A missing tool is reported as `[UNAVAILABLE]`, not as a failed check.
+- Executed checks are reported as `[PASSED]` or `[FAILED]` with the command's exit status.
+- Regex pattern hits are labelled `[CANDIDATE]`. They are heuristic leads, **not** AST analysis and not proof of a defect. They never affect the exit status.
+- Version notes distinguish language semantics (`go` directive), API availability (toolchain), and runtime compatibility (`go` directive plus `GODEBUG`); if `go.mod` is absent, version gates are not applied.
+
+### Exit codes
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | No deterministic check failed (including an empty diff) |
+| `1` | At least one deterministic check failed |
+| `2` | Usage error, not a Git repository, or invalid ref |
+
+---
+
+## 4. Required File Modes and Git Index
+
+The validator checks the working-tree executable bit for:
+
+- `scripts/validate_skill.sh` — mode `0755`
+- `scripts/review_diff.sh` — mode `0755`
+- `scripts/test_skill_contract.sh` — mode `0755`
+- `.husky/commit-msg` — mode `0755` (Git hook must be executable)
+
+Working-tree mode and Git index mode are separate. A `0755` working-tree file whose index entry is `100644` is **not** commit-ready: a normal `git commit` records the index mode. Use `git add <file>` to capture an intended mode change, and verify with `git ls-files --stage <file>`. This audit does not stage changes; see the Phase 1C report for the current index status.
+
+---
+
+## 5. Go Tooling Safety Rules
+
+1. **Read-only:** Never run `gofmt -w` on reviewed code; use `gofmt -d`.
+2. **No unrequested changes:** Never run `go mod tidy` or `go get` on a target repository.
+3. **Isolated tests:** If tests are authorized, use `go test -race -short ./...`. Skip tests for untrusted repositories unless the user approves, because tests execute repository code.
+4. **No arbitrary scripts:** Inspect repository-provided scripts before executing them.
+
+---
+
+## 6. Version-Aware Rules
+
+Three axes apply: language semantics come from the `go` directive; standard-library API availability comes from the minimum toolchain; runtime compatibility behavior comes from the toolchain plus `go.mod` settings such as the `go` line and `GODEBUG`. Timer/ticker rules use three bands: Go < 1.23 (buffered channels, unstopped timers can leak); Go 1.23–1.26 (`go 1.23.0+` modules collect unreferenced timers, and `GODEBUG=asynctimerchan=1` restores buffered channels); Go 1.27+ (`asynctimerchan` removed, channels always unbuffered, `asynctimerchan=1` rejected). See [`SKILL.md`](../SKILL.md) § Version-Aware Review Rules and [`../references/concurrency-and-context.md`](../references/concurrency-and-context.md) for the full gates and false-positive exceptions.
