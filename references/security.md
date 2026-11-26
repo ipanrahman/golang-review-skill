@@ -1,5 +1,6 @@
 ---
 description: Actionable, evidence-based Go security review checks for injection, SSRF, path containment, deserialization, cryptography, secrets, sensitive data, access control, and fail-closed error handling.
+scope: implementation
 metadata:
   tags: [security, appsec, sql-injection, command-injection, xss, ssrf, path-traversal, deserialization, cryptography, secrets, access-control]
 ---

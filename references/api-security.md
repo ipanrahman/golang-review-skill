@@ -1,5 +1,6 @@
 ---
 description: Go-specific review checks for the OWASP API Security Top 10 2023, with framework-aware guidance for net/http, Chi, Echo, Gin, Fiber, and Beego.
+scope: api
 metadata:
   tags: [api-security, owasp-api-top-10, rest, http, authorization, mass-assignment]
 ---
@@ -12,9 +13,9 @@ Activate for HTTP handlers, middleware, and APIs. Many Go services use only `net
 
 | Standard | Version used | Official reference |
 | :--- | :--- | :--- |
-| OWASP API Security Top 10 | 2023 | https://owasp.org/www-project-api-security/ |
-| OWASP ASVS | 5.0.0 | https://asvs.owasp.org/ |
-| Go net/http | current; version gates noted inline | https://pkg.go.dev/net/http |
+| OWASP API Security Top 10 | 2023 | <https://owasp.org/www-project-api-security/> |
+| OWASP ASVS | 5.0.0 | <https://asvs.owasp.org/> |
+| Go net/http | current; version gates noted inline | <https://pkg.go.dev/net/http> |
 
 ASVS IDs use the `v5.0.0-` prefix. Category names and numbers below follow API Top 10 2023.
 

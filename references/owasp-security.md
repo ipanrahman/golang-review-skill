@@ -1,5 +1,6 @@
 ---
 description: Maps OWASP Top 10 2025 categories to Go-specific review checks with verified ASVS 5.0.0 and CWE identifiers. Mapping only; not a compliance checklist.
+scope: mapping
 metadata:
   tags: [owasp, owasp-top-10, asvs, cwe, appsec, go-security]
 ---
@@ -14,14 +15,14 @@ This is a review mapping, not a compliance claim. Passing these checks does not 
 
 | Standard | Version used | Official reference |
 | :--- | :--- | :--- |
-| OWASP Top 10 | 2025 | https://owasp.org/Top10/2025/ |
-| OWASP Application Security Verification Standard | 5.0.0 (published 2025-05-30) | https://asvs.owasp.org/ |
-| ASVS requirement CSV (source of IDs below) | v5.0.0 | https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv |
-| CWE | MITRE CWE, identifiers as listed | https://cwe.mitre.org/ |
-| Effective Go | current | https://go.dev/doc/effective_go |
-| Go Code Review Comments | current | https://go.dev/wiki/CodeReviewComments |
-| Go security resources | current | https://go.dev/security/ |
-| Go vulnerability management | current | https://go.dev/doc/security/vuln/ |
+| OWASP Top 10 | 2025 | <https://owasp.org/Top10/2025/> |
+| OWASP Application Security Verification Standard | 5.0.0 (published 2025-05-30) | <https://asvs.owasp.org/> |
+| ASVS requirement CSV (source of IDs below) | v5.0.0 | <https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv> |
+| CWE | MITRE CWE, identifiers as listed | <https://cwe.mitre.org/> |
+| Effective Go | current | <https://go.dev/doc/effective_go> |
+| Go Code Review Comments | current | <https://go.dev/wiki/CodeReviewComments> |
+| Go security resources | current | <https://go.dev/security/> |
+| Go vulnerability management | current | <https://go.dev/doc/security/vuln/> |
 
 ASVS identifiers use the versioned form `v5.0.0-<id>`. Requirement numbers change between ASVS versions; do not reuse these IDs for other versions without re-verification.
 
@@ -30,7 +31,7 @@ ASVS identifiers use the versioned form `v5.0.0-<id>`. Requirement numbers chang
 | OWASP Top 10:2025 | Primary Go reference | Activation |
 | :--- | :--- | :--- |
 | A01 Broken Access Control | `security.md` §10, `api-security.md` §1–3, §5 | Auth or object-ID handling |
-| A02 Security Misconfiguration | `security.md` §7, §9; `performance.md` §6 | Server, TLS, headers, config |
+| A02 Security Misconfiguration | `security.md` §7, §9; `performance-and-resource-management.md` §6 | Server, TLS, headers, config |
 | A03 Software Supply Chain Failures | `dependencies-and-tooling.md` §1–2 | `go.mod`, dependency changes |
 | A04 Cryptographic Failures | `security.md` §7 | Crypto, TLS, secrets, sensitive data |
 | A05 Injection | `security.md` §1–6 | Untrusted input reaching an interpreter |

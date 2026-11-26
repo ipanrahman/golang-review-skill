@@ -1,5 +1,6 @@
 ---
 description: Conditional Go review reference for LLM integrations, AI agents, MCP servers, tool calling, RAG, and autonomous workflows. Separates application vulnerabilities from reviewer-agent operating rules.
+scope: ai-agent
 metadata:
   tags: [ai-security, llm, agentic, mcp, rag, prompt-injection, tool-calling, owasp-llm]
 ---
@@ -22,12 +23,12 @@ If none apply, do not load this reference and do not report AI-specific risks.
 
 | Standard | Version used | Official reference |
 | :--- | :--- | :--- |
-| OWASP Top 10 for LLM Applications | 2026 (`LLM01:2026`–`LLM10:2026`) | https://genai.owasp.org/top-10-for-llm-applications-2026/ |
-| OWASP Top 10 for Agentic Applications | 2026 (`ASI01:2026`–`ASI10:2026`) | https://genai.owasp.org/top-10-for-agentic-applications-2026/ |
-| OWASP ASVS | 5.0.0 | https://asvs.owasp.org/ |
-| Go security / vulnerability management | current | https://go.dev/security/ · https://go.dev/doc/security/vuln/ |
+| OWASP Top 10 for LLM Applications | 2026 (`LLM01:2026`–`LLM10:2026`) | <https://genai.owasp.org/top-10-for-llm-applications-2026/> |
+| OWASP Top 10 for Agentic Applications | 2026 (`ASI01:2026`–`ASI10:2026`) | <https://genai.owasp.org/top-10-for-agentic-applications-2026/> |
+| OWASP ASVS | 5.0.0 | <https://asvs.owasp.org/> |
+| Go security / vulnerability management | current | <https://go.dev/security/> · <https://go.dev/doc/security/vuln/> |
 
-OWASP LLM and ASI category IDs are the primary mapping for AI risks. For classic CWE identifiers used below, verify against https://cwe.mitre.org/ before including them in a finding. AI-specific CWE mappings are intentionally not invented here.
+OWASP LLM and ASI category IDs are the primary mapping for AI risks. For classic CWE identifiers used below, verify against <https://cwe.mitre.org/> before including them in a finding. AI-specific CWE mappings are intentionally not invented here.
 
 ## Two Different Subjects
 
