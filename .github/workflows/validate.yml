@@ -8,7 +8,7 @@ on:
 
 jobs:
   validate:
-    name: Skill Compliance & Depth Gate
+    name: Contract & Regression Gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -17,5 +17,33 @@ jobs:
       - name: Make scripts executable
         run: chmod +x scripts/*.sh
 
-      - name: Run Integrity Validator
+      - name: Bash syntax check
+        run: bash -n scripts/validate_skill.sh && bash -n scripts/review_diff.sh && bash -n scripts/test_skill_contract.sh
+
+      - name: Setup Node for development tooling
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pnpm and dev dependencies
+        run: |
+          npm install -g pnpm@11
+          pnpm install --no-frozen-lockfile
+
+      - name: Run contract validator
         run: ./scripts/validate_skill.sh
+
+      - name: Run contract regression tests
+        run: ./scripts/test_skill_contract.sh
+
+      - name: Markdown lint
+        run: pnpm run lint:md
+
+      - name: ShellCheck
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning scripts/*.sh
+          else
+            echo "ERROR: shellcheck is required in CI but was not found" >&2
+            exit 1
+          fi
