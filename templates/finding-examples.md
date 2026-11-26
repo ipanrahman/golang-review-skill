@@ -6,14 +6,14 @@ metadata:
 
 # Finding Examples
 
-This document provides few-shot reference examples demonstrating how findings must be formatted. Each finding must follow the exact structure defined in [`SKILL.md`](../SKILL.md). Identifiers follow the `GR-CAT-XXX` convention; security findings use the `GR-SEC-` prefix regardless of which security reference supplies the check.
+This document provides few-shot reference examples demonstrating how findings must be formatted. Each finding must follow the exact structure and token set defined in [`SKILL.md`](../SKILL.md): severity `P0|P1|P2|P3`, confidence `High|Medium|Low`, and identifier `GR-<CATEGORY>-<NNN>` with a category from `GR-CONC`, `GR-CORR`, `GR-SEC`, `GR-RES`, `GR-PERF`, `GR-ARCH`, `GR-TEST`, or `GR-DEPS`. `GR-CAT-XXX` is a schema placeholder only. Security findings use the `GR-SEC-` prefix regardless of which security reference supplies the check.
 
 ---
 
 ### Example 1: Security Vulnerability (P0 - High Confidence)
 
 ```markdown
-[ P0 ] [ High confidence ] GR-SEC-001: SQL Injection via unescaped string formatting in query
+[ P0 ] [ High ] GR-SEC-001: SQL Injection via unescaped string formatting in query
 
 File: internal/repository/user_repo.go:58-64
 
@@ -42,7 +42,7 @@ rows, err := r.db.QueryContext(ctx, query, orgID)
 ### Example 2: Concurrency & Goroutine Leak (P1 - High Confidence)
 
 ```markdown
-[ P1 ] [ High confidence ] GR-CONC-001: Goroutine leak on unbuffered channel during context cancellation
+[ P1 ] [ High ] GR-CONC-001: Goroutine leak on unbuffered channel during context cancellation
 
 File: pkg/worker/fetcher.go:112-129
 
@@ -71,7 +71,7 @@ go func() {
 ### Example 3: Correctness / Typed Nil Trap (P1 - High Confidence)
 
 ```markdown
-[ P1 ] [ High confidence ] GR-CORR-001: Typed nil struct returned as error interface causes false-positive error check
+[ P1 ] [ High ] GR-CORR-001: Typed nil struct returned as error interface causes false-positive error check
 
 File: internal/validator/order.go:34-45
 
@@ -102,7 +102,7 @@ func ValidateOrder(o *Order) error {
 ### Example 4: Performance & Resource Leak (P2 - High Confidence)
 
 ```markdown
-[ P2 ] [ High confidence ] GR-RES-001: Deferred file close inside unbounded loop causes descriptor exhaustion
+[ P2 ] [ High ] GR-RES-001: Deferred file close inside unbounded loop causes descriptor exhaustion
 
 File: cmd/importer/bulk.go:78-92
 
@@ -131,8 +131,8 @@ for _, path := range filePaths {
 
 ### Example 5: Security Finding with Standards Mapping (P1 - High Confidence)
 
-```markdown
-[ P1 ] [ High confidence ] GR-SEC-010: Broken object level authorization on invoice lookup
+````markdown
+[ P1 ] [ High ] GR-SEC-010: Broken object level authorization on invoice lookup
 
 File: internal/api/invoice.go:62-79
 
@@ -171,7 +171,8 @@ Security Impact: cross-tenant data disclosure; no integrity impact shown
 Business Impact: breach of customer billing data; contractual and regulatory exposure
 Compensating Controls: gateway authentication verified; no object-level control found
 Security Regression Test: two-tenant fixture asserting tenant B receives 404 for tenant A's invoice ID
-```
+
+````
 
 ---
 

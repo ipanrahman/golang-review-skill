@@ -11,14 +11,15 @@ These instructions apply when using GitHub Copilot to review Go code, write Go c
 
 ## Go Version Gates (Mandatory)
 
-Check `go.mod` for `go 1.xx` directive before reviewing:
+Check `go.mod` for `go 1.xx` directive before reviewing. Use three axes: language semantics from the `go` directive; standard-library API availability from the toolchain; runtime compatibility behavior from the toolchain plus `go.mod` settings (`go` line, `GODEBUG`). A `toolchain` directive does not change the language version.
 
 | Version | Rule |
 |---|---|
 | `< 1.22` | Flag loop variable capture in goroutines and `t.Parallel()` subtests. Require `tc := tc` shadowing. |
 | `>= 1.22` | Loop variables have per-iteration scope. **Do NOT flag** captures. |
-| `>= 1.23` | Iterators (`iter.Seq`, `iter.Seq2`) must check `yield` return: `if !yield(v) { return }`. Unreferenced timers are GC-collected. |
+| `>= 1.23` | Iterators (`iter.Seq`, `iter.Seq2`) must check `yield` return: `if !yield(v) { return }`. Unreferenced timers are GC-collected. `asynctimerchan` exists only on toolchains 1.23–1.26. |
 | `>= 1.24` | Prefer `os.OpenRoot(base)` for path containment (kernel-level, TOCTOU-proof). Avoid `filepath.Clean`/`Rel` alone. |
+| `>= 1.27` | `asynctimerchan` removed permanently; timer channels always unbuffered and `asynctimerchan=1` is rejected by the `go` command. |
 
 ## High-Impact Patterns (Always Check)
 
@@ -26,7 +27,7 @@ Check `go.mod` for `go 1.xx` directive before reviewing:
 - Unbuffered channel send without `select { case <-ctx.Done() }`
 - Missing `defer cancel()` for `context.WithTimeout/WithCancel/WithDeadline`
 - `sync.Mutex` in value receiver or passed by value
-- `time.Ticker` without `defer ticker.Stop()`
+- Unstopped timers/tickers only on modules with `go` directive < 1.23; on Go 1.23+ modules unreferenced timers and tickers (including `time.Tick`) are GC-collected. `GODEBUG=asynctimerchan=1` exists only on toolchains 1.23–1.26; it is removed in Go 1.27+ and rejected by the `go` command.
 - Iterator ignoring `yield` false return (Go 1.23+)
 - `sync.OnceValue`/`OnceValues` preferred over manual `sync.Once` (Go 1.21+)
 
@@ -58,8 +59,10 @@ Check `go.mod` for `go 1.xx` directive before reviewing:
 
 ## Finding Output Format
 
+Use the single contract from `SKILL.md`: severity `P0|P1|P2|P3`, confidence `High|Medium|Low` (independent axes, never "High confidence"), and identifier `GR-<CATEGORY>-<NNN>` with a category from `GR-CONC`, `GR-CORR`, `GR-SEC`, `GR-RES`, `GR-PERF`, `GR-ARCH`, `GR-TEST`, `GR-DEPS`. `GR-CAT-XXX` is a schema placeholder, not an emitted ID. Required fields: `File`, `Evidence`, `Trigger`, `Impact`, `Recommendation`.
+
 ```markdown
-[P0|P1|P2|P3] [High|Medium|Low] GR-CAT-XXX: Title
+[ P1 ] [ High ] GR-CONC-001: Goroutine leak on unbuffered channel
 
 File: path/to/file.go:123
 
@@ -83,10 +86,14 @@ Outputs: Go version, changed files, gofmt diff, go vet, and regex pattern trigge
 
 ## Reference Files
 
-Load only the relevant reference from `.agents/skills/golang-review/references/`:
+Run the `SKILL.md` security applicability screen on every review, then load only the relevant references from `.agents/skills/golang-review/references/`. Load a second security reference only for a distinct check it owns.
+
 - `correctness-and-error-handling.md`
 - `concurrency-and-context.md`
-- `security.md`
+- `security.md` (Go security implementation)
+- `owasp-security.md` (OWASP Top 10 2025 mapping)
+- `api-security.md` (HTTP/API checks)
+- `ai-agent-security.md` (LLM/agent/MCP checks, conditional)
 - `performance-and-resource-management.md`
 - `architecture-and-maintainability.md`
 - `testing-and-quality.md`

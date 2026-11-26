@@ -32,11 +32,11 @@ metadata:
 
 ### Standards & Versions
 
-- OWASP Top 10: 2025 (https://owasp.org/Top10/2025/)
-- OWASP API Security Top 10: 2023 (https://owasp.org/www-project-api-security/)
-- OWASP ASVS: 5.0.0 (https://asvs.owasp.org/)
-- OWASP LLM Top 10: 2026; OWASP Agentic Top 10: 2026 (https://genai.owasp.org/)
-- Go: Effective Go, Go Code Review Comments, https://go.dev/security/
+- OWASP Top 10: 2025 (<https://owasp.org/Top10/2025/>)
+- OWASP API Security Top 10: 2023 (<https://owasp.org/www-project-api-security/>)
+- OWASP ASVS: 5.0.0 (<https://asvs.owasp.org/>)
+- OWASP LLM Top 10: 2026; OWASP Agentic Top 10: 2026 (<https://genai.owasp.org/>)
+- Go: Effective Go, Go Code Review Comments, <https://go.dev/security/>
 
 ### OWASP Category Coverage
 
@@ -60,6 +60,8 @@ Coverage here means the category was assessed, not that the application complies
 ---
 
 ## 3. Findings Summary
+
+Tokens follow `SKILL.md`: severity `P0|P1|P2|P3`, confidence `High|Medium|Low` (independent axes), identifier `GR-<CATEGORY>-<NNN>` with a category from `GR-CONC`, `GR-CORR`, `GR-SEC`, `GR-RES`, `GR-PERF`, `GR-ARCH`, `GR-TEST`, or `GR-DEPS`.
 
 | ID | Severity | Confidence | Location | Title |
 | :--- | :---: | :---: | :--- | :--- |

@@ -49,7 +49,7 @@ Load **only** the reference files matching the categories present in the diff to
 | Category | Topics Covered | Reference File | Activation | Version Gates |
 | :--- | :--- | :--- | :--- | :--- |
 | **Correctness & Errors** | `errors.Is/As/Join`, typed nil vs interface nil, slice aliasing, loop scopes | [`references/correctness-and-error-handling.md`](references/correctness-and-error-handling.md) | Error handling, nil, slices/maps | Loop scope: Go < 1.22 |
-| **Concurrency & Context** | Goroutine leaks, mutex copy-by-value, channel deadlocks, context propagation, **Go 1.23+ iterators (`iter.Seq`) yield handling**, `sync.OnceValue` | [`references/concurrency-and-context.md`](references/concurrency-and-context.md) | Concurrency, cancellation | Iterators: Go >= 1.23; Timer GC: Go >= 1.23 |
+| **Concurrency & Context** | Goroutine leaks, mutex copy-by-value, channel deadlocks, context propagation, **Go 1.23+ iterators (`iter.Seq`) yield handling**, `sync.OnceValue` | [`references/concurrency-and-context.md`](references/concurrency-and-context.md) | Concurrency, cancellation | Iterators: Go >= 1.23; Timer GC: Go >= 1.23; `asynctimerchan` removed in Go 1.27 |
 | **Go Security** | SQL/ORM injection, command/argument injection, XSS, SSRF, path traversal, deserialization, crypto, secrets, sensitive data, access control, error handling | [`references/security.md`](references/security.md) | Security-sensitive Go code | `os.Root`: Go >= 1.24; `net/netip`: Go >= 1.18 |
 | **OWASP Application Security** | OWASP Top 10 2025 category mapping, ASVS 5.0.0, CWE | [`references/owasp-security.md`](references/owasp-security.md) | Application security review | ASVS IDs are v5.0.0-specific |
 | **API Security** | OWASP API Top 10 2023, BOLA/BOPLA, token verification, mass assignment, resource limits, framework notes | [`references/api-security.md`](references/api-security.md) | HTTP handlers, middleware, APIs | `ServeMux` patterns: Go >= 1.22 |
@@ -63,15 +63,24 @@ Security checks have one canonical location. `security.md` owns Go implementatio
 
 ## Version-Aware Review Rules
 
-When reviewing, always read `go.mod` first to determine the Go version directive. Apply these version gates:
+Read `go.mod` first: the `go` directive is the primary version signal. Apply three separate axes; do not collapse them into a single "Go version" check.
 
-- **Go < 1.22**: Flag loop variable capture in goroutines and `t.Parallel()` subtests.
-- **Go >= 1.22**: Loop variables have per-iteration scope; do NOT flag captures.
-- **Go >= 1.23**:
-  - Iterators (`iter.Seq`, `iter.Seq2`) must check `yield` return value.
-  - Unreferenced `time.Timer`/`time.Ticker` are GC-collected; `Stop()` is best practice but not required for leak prevention.
-- **Go >= 1.24**: Prefer `os.OpenRoot` for filesystem sandboxing over lexical `filepath.Clean`/`Rel` checks.
-- **64-bit architectures**: Flag suboptimal struct field ordering causing excessive padding (8-byte word alignment).
+| Axis | Governed by | Typical rules |
+| :--- | :--- | :--- |
+| **Language semantics** | `go` directive in `go.mod`, plus per-file `//go:build go1.x` constraints | Loop-variable scoping, language built-ins |
+| **Standard-library API availability** | Minimum toolchain that provides the API | `iter.Seq`, `os.OpenRoot`, `log/slog`, `slices`/`maps`, `net/netip` |
+| **Runtime compatibility behavior** | Toolchain that runs the code, plus `go.mod` compatibility settings (`go` line and `GODEBUG`) | Timer/ticker collection, GODEBUG defaults |
+
+A `toolchain` directive selects which toolchain is used; it does not change the language version. If `go.mod` is absent, state that version gates could not be applied instead of guessing.
+
+- **Language semantics:** With **Go < 1.22**, loop variables are shared across iterations; flag captures in goroutines and `t.Parallel()` subtests and require local shadowing or parameter passing. With **Go >= 1.22**, loop variables have per-iteration scope; do NOT flag captures. This is a language-spec change, not a toolchain optimization.
+- **Standard-library API availability:** Verify the API against the toolchain before claiming it exists. `net/netip` is Go 1.18+; `log/slog`, `slices`/`maps`, `context.WithoutCancel`, and `sync.OnceValue`/`OnceValues` are Go 1.21+; `iter.Seq`/`iter.Seq2` are Go 1.23+; `os.Root`/`os.OpenRoot` are Go 1.24+ (prefer them over lexical `filepath.Clean`/`Rel` checks). The `go` directive affects `go vet` standard-version diagnostics but does not remove an API from a newer toolchain.
+- **Runtime compatibility behavior:** Apply the correct band before reporting a timer or ticker issue.
+  - **Go < 1.23 (module `go` directive):** timer and ticker channels are buffered, so `Stop()`/`Reset()` can leave stale values. Unreferenced `time.NewTimer`, `time.NewTicker`, and `time.Tick` can retain runtime resources; an unstopped timer is a valid leak finding.
+  - **Go 1.23–1.26:** when the main module declares `go 1.23.0` or later, unreferenced timers and tickers are garbage-collected and timer channels are unbuffered. On toolchains 1.23–1.26, `GODEBUG=asynctimerchan=1` restores the old buffered-channel behavior; it does not restore the old collection behavior. `time.Tick` is collectable on these modules even though it has no `Stop()` method.
+  - **Go 1.27+:** `asynctimerchan` is permanently removed. Timer channels are always unbuffered regardless of `GODEBUG` or the `go` directive. `GODEBUG=asynctimerchan=1` is rejected by the `go` command on Go 1.27+ and must never be recommended. Timer/ticker garbage-collection behavior stays as in Go 1.23+.
+  - State the `go.mod` gate, the effective toolchain band, and any relevant `GODEBUG` setting before reporting a timer or ticker leak. Calling `Stop()` remains best practice on every version.
+- **Target architecture** (not a Go version axis): On 64-bit architectures, flag suboptimal struct field ordering causing excessive padding only when the type is instantiated at high volume. Regressions in this rule must state the architecture assumption.
 
 ## Review Workflow
 
@@ -109,10 +118,10 @@ Severity and confidence are independent axes. Never convert a low-confidence obs
 
 ## Finding Format
 
-Every finding must strictly follow this structure:
+Every finding uses the exact rendered form below. Tokens are fixed; do not spell the confidence token as "High confidence" or add other qualifiers.
 
 ```markdown
-[ Severity ] [ Confidence ] GR-CAT-XXX: Concise Title
+[ P1 ] [ High ] GR-CONC-001: Concise Title
 
 File: path/to/file.go:lines
 
@@ -129,7 +138,15 @@ Recommendation:
 Exact code correction or idiomatic Go refactoring needed to resolve the issue.
 ```
 
-Security findings use prefix `GR-SEC-` and may append the following fields. Do not require these fields for ordinary non-security findings. Omit any field with no verified value rather than guessing.
+The five required fields are `File`, `Evidence`, `Trigger`, `Impact`, and `Recommendation`; they are mandatory for every finding, including security findings. Their definitions below and in [`templates/finding-examples.md`](templates/finding-examples.md) and [`templates/review-report.md`](templates/review-report.md) are the single contract.
+
+| Slot | Allowed tokens | Definition |
+| :--- | :--- | :--- |
+| Severity | `P0`, `P1`, `P2`, `P3` | See Severity Classification below. |
+| Confidence | `High`, `Medium`, `Low` | See Confidence Levels below. Independent of severity. |
+| Category | `GR-CONC`, `GR-CORR`, `GR-SEC`, `GR-RES`, `GR-PERF`, `GR-ARCH`, `GR-TEST`, `GR-DEPS` | One prefix per primary category. Format is `GR-<CATEGORY>-<NNN>` with three digits. |
+
+`GR-CAT-XXX` is a schema placeholder, not a valid emitted identifier. Security findings use prefix `GR-SEC-` and may append the following fields. Do not require these fields for ordinary non-security findings. Omit any field with no verified value rather than guessing.
 
 ```markdown
 Standards: OWASP Top 10 2025 A05 Injection; CWE-89; ASVS v5.0.0-1.2.4

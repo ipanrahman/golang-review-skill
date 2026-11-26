@@ -1,7 +1,7 @@
 # golang-review-skill
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.21%2B-00ADD8.svg?logo=go)](https://go.dev)
+[![Go Versions](https://img.shields.io/badge/Go-version--aware-00ADD8.svg?logo=go)](https://go.dev)
 [![Effective Go](https://img.shields.io/badge/Standard-Effective_Go-blue.svg)](https://go.dev/doc/effective_go)
 [![Agent Skill Spec](https://img.shields.io/badge/Spec-Agent_Skills-green.svg)](https://agentskills.io)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
@@ -29,7 +29,7 @@ When building Go applications—especially when **vibe coding** with AI assistan
 ## 🚀 Key Capabilities
 
 - **Evidence-Based Scoring:** Every finding requires exact file lines, concrete runtime trigger conditions, production impact, and an immediate copy-paste recommendation.
-- **Effective Go & Go 1.21+ Certified:** Evaluates code using official idioms (guard clauses, "-er" interface naming, zero-value readiness).
+- **Effective Go & Version-Aware:** Evaluates code using official idioms (guard clauses, "-er" interface naming, zero-value readiness) and applies version gates read from the target `go.mod`.
 - **Progressive Disclosure:** Token-efficient architecture. The agent loads only the reference document relevant to the current diff.
 - **OWASP-Aware Security Review:** Maps Go findings to OWASP Top 10 2025, API Security Top 10 2023, ASVS 5.0.0, and CWE, with conditional LLM/agentic coverage. Mapping is not a compliance claim.
 - **Safe & Non-Destructive:** Runs read-only checks (`gofmt -l -d`, `go vet`, `go test -short -race`) and prohibits unauthorized module modifications.
@@ -58,10 +58,16 @@ When building Go applications—especially when **vibe coding** with AI assistan
 ├── templates/
 │   ├── finding-examples.md                         # Standardized few-shot finding blocks & negative examples
 │   └── review-report.md                            # Markdown report schema & tooling audit
-└── scripts/
-    ├── README.md                                   # Script documentation & safety guidelines
-    └── validate_skill.sh                           # Automated skill integrity & compliance validator
+├── scripts/
+│   ├── README.md                                   # Script documentation & safety guidelines
+│   ├── validate_skill.sh                           # Repository contract validator
+│   ├── test_skill_contract.sh                      # Validator and script regression tests
+│   └── review_diff.sh                              # Read-only diff/full-audit evidence harvester
+├── package.json                                    # Development tooling only (no Node runtime needed)
+└── .github/workflows/validate.yml                  # CI gate: validator + regression tests
 ```
+
+Version gates are read from the target repository's `go.mod`; this skill itself has no Go or Node.js runtime dependency. The Node.js packages declared in `package.json` are development-only tooling for Markdown linting and commit-message checks.
 
 ---
 
@@ -105,7 +111,7 @@ User: "Review my staged changes in internal/worker/ before I commit."
 The agent will output a structured report following `templates/review-report.md`:
 
 ```markdown
-[ P1 ] [ High confidence ] GR-CONC-001: Goroutine leak on unbuffered channel upon timeout
+[ P1 ] [ High ] GR-CONC-001: Goroutine leak on unbuffered channel upon timeout
 
 File: internal/worker/fetcher.go:44-52
 
@@ -180,11 +186,24 @@ The reviewer probes for `gosec`, `govulncheck`, `golangci-lint`, `go vet`, `gitl
 
 ## 🧪 Validating the Skill
 
-Run the built-in integrity validator to ensure all files, frontmatter, and references comply with the Agent Skills Specification:
+Run the built-in validator and its regression tests. Both work from any working directory and never modify the repository under test:
 
 ```bash
-./scripts/validate_skill.sh
+./scripts/validate_skill.sh          # repository contract: files, routing, schema, metadata, version gates
+./scripts/test_skill_contract.sh     # negative and positive tests using disposable temporary copies
 ```
+
+To collect read-only evidence from a Go repository, use the harvester. Diff mode never silently expands scope; use `--all` explicitly for a full audit:
+
+```bash
+./scripts/review_diff.sh             # diff mode: changed and untracked Go files vs HEAD
+./scripts/review_diff.sh origin/main # diff mode: changed and untracked Go files vs a ref
+./scripts/review_diff.sh --all       # full audit: every tracked Go file, no truncation
+```
+
+The harvester reports exact files scanned, probes tool availability, labels regex results as heuristic candidates, and exits non-zero when a deterministic check fails. See [`scripts/README.md`](scripts/README.md) for modes, statuses, and exit codes.
+
+CI runs these gates on every push and pull request: bash syntax checks, contract validation, 31 regression tests, `pnpm run lint:md`, and ShellCheck (`shellcheck -S warning scripts/*.sh`). ShellCheck and the Markdown linter may be unavailable in a local environment; that is a local limitation, not a relaxed CI requirement. `node` is required locally because the validator parses `package.json` with it.
 
 ---
 

@@ -23,7 +23,10 @@ All review checks live in the [`references/`](references/) directory:
 
 - [`concurrency-and-context.md`](references/concurrency-and-context.md): Goroutines, sync, locks, channels, context.
 - [`correctness-and-error-handling.md`](references/correctness-and-error-handling.md): Logic errors, typed nil, error wrapping, slices, maps.
-- [`security.md`](references/security.md): Injections, path traversal, SSRF, cryptography, secrets.
+- [`security.md`](references/security.md): Injections, path traversal, SSRF, cryptography, secrets (implementation detail).
+- [`owasp-security.md`](references/owasp-security.md): OWASP Top 10 2025 category mapping, ASVS 5.0.0, CWE.
+- [`api-security.md`](references/api-security.md): OWASP API Top 10 2023 and framework-specific checks.
+- [`ai-agent-security.md`](references/ai-agent-security.md): LLM, agent, MCP, and RAG checks (conditional).
 - [`performance-and-resource-management.md`](references/performance-and-resource-management.md): Resource leaks, defer in loops, memory retention.
 - [`architecture-and-maintainability.md`](references/architecture-and-maintainability.md): Interface design, package cycles, global state, naming.
 - [`testing-and-quality.md`](references/testing-and-quality.md): Test reliability, `t.Parallel()`, flaky tests, helpers.
@@ -56,19 +59,21 @@ When adding a new check, use this structure:
 
 ## Validation & Quality Gate
 
-Before opening a pull request, run the integrity validation script:
+Before opening a pull request, run the validator and the regression tests:
 
 ```bash
 ./scripts/validate_skill.sh
+./scripts/test_skill_contract.sh
 ```
 
 Ensure that:
 
-- All required files exist.
+- All required files exist and every internal Markdown reference resolves.
 - Frontmatter follows the Agent Skills specification.
-- All reference files have supporting frontmatter (`description`, `tags`) and sufficient depth (>40 lines).
-- No placeholder boilerplate exists.
-- The validator exits with `VALIDATION SUCCEEDED! (0 errors)`.
+- Each reference has a routing row in `SKILL.md` with a non-empty activation rule.
+- All findings use the single token contract defined in `SKILL.md` (`P0|P1|P2|P3`, `High|Medium|Low`, `GR-<CATEGORY>-<NNN>`).
+- Version-sensitive guidance states both the applicable gate and the false-positive exception.
+- The validator exits `0` with `VALIDATION SUCCEEDED!` and the test script exits `0`.
 
 ---
 
