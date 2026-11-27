@@ -85,16 +85,20 @@ mkdir -p ~/.claude/skills/golang-review
 git clone https://github.com/ipanrahman/golang-review-skill.git ~/.claude/skills/golang-review
 ```
 
-### Option 2: Antigravity / Gemini CLI / Agent Environment
+### Option 2: Codex / OpenCode / Antigravity / Gemini CLI
+
+Install the skill once in `~/.agents/skills` to make it available across projects. Codex and OpenCode both discover skills in this directory. [Codex skills](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [OpenCode skills](https://opencode.ai/docs/skills/#discovery)
 
 ```bash
-mkdir -p ~/.agents/skills/golang-review
-git clone https://github.com/ipanrahman/golang-review-skill.git ~/.agents/skills/golang-review
+mkdir -p "$HOME/.agents/skills"
+git clone https://github.com/ipanrahman/golang-review-skill.git "$HOME/.agents/skills/golang-review"
 ```
 
-### Option 3: Project-Local (Cursor / IDE)
+Open your Go project in Codex or OpenCode. In Codex, select `golang-review` with `/skills` or mention `$golang-review` in your prompt. In OpenCode, ask `Use the golang-review skill to review my staged Go changes`.
 
-Add the skill to your project repository:
+### Option 3: Project-Local (Codex / OpenCode / Cursor)
+
+Run this from the root of your project repository to share the skill with your team:
 
 ```bash
 git submodule add https://github.com/ipanrahman/golang-review-skill.git .agents/skills/golang-review
