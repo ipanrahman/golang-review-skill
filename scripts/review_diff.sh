@@ -9,11 +9,17 @@
 #
 # Deterministic checks (gofmt, go vet) set the exit status. Regex pattern hits
 # are heuristic candidates only; they never set the exit status and no AST
-# analysis is performed. Exit 0 = no deterministic failure, 1 = deterministic
-# check failed, 2 = usage or repository/ref error.
+# analysis is performed. Exit 0 = no deterministic failure, 1 = formatting or check failure, 2 = usage or discovery error.
+# Nonzero tool exits up to 125 are propagated; the first failure wins.
 # ==============================================================================
 
 set -euo pipefail
+
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    echo "review_diff.sh requires Bash 4.4 or newer." >&2
+    exit 2
+fi
+export GIT_OPTIONAL_LOCKS=0
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
@@ -74,6 +80,7 @@ fi
 FAIL_STATUS=0
 record_failure() {
     local status="$1"
+    [[ "${FAIL_STATUS}" -eq 0 ]] || return 0
     if [[ "${status}" -ge 1 && "${status}" -le 125 ]]; then
         FAIL_STATUS="${status}"
     else
@@ -111,28 +118,38 @@ version_ge() {
     (( 10#${a_major} > 10#${w_major} || (10#${a_major} == 10#${w_major} && 10#${a_minor} >= 10#${w_minor}) ))
 }
 
-if [[ "${GO_VERSION}" != "unknown" ]]; then
-    if version_ge "${GO_VERSION}" "1.22"; then
-        echo -e "${GREEN}[NOTE]${NC} Language semantics (go directive >= 1.22): loop variables have per-iteration scope; do not flag captures."
+if [[ "${GO_VERSION}" != "unknown" ]] && version_ge "${GO_VERSION}" "1.22"; then
+    echo -e "${GREEN}[NOTE]${NC} Loop variables declared by the loop have per-iteration scope in Go language version 1.22+. Check assignment to existing variables and per-file build constraints separately."
+fi
+
+# A nonempty whitespace GOFLAGS overrides saved flags without adding arguments.
+TOOLCHAIN="unknown"
+WORKSPACE="unknown"
+if command -v go >/dev/null 2>&1 &&
+   go_env="$(cd "${REPO_ROOT}" && GOFLAGS=' ' GOPROXY=off GONOPROXY=none go env GOVERSION GOWORK 2>/dev/null)"; then
+    TOOLCHAIN="${go_env%%$'\n'*}"
+    WORKSPACE=""
+    if [[ "${go_env}" == *$'\n'* ]]; then
+        WORKSPACE="${go_env#*$'\n'}"
+    fi
+fi
+if [[ "${TOOLCHAIN}" =~ ^go([0-9]+\.[0-9]+) ]]; then
+    TOOLCHAIN_VERSION="${BASH_REMATCH[1]}"
+    echo -e "${BLUE}[INFO]${NC} Selected Go toolchain: ${TOOLCHAIN}"
+    if version_ge "${TOOLCHAIN_VERSION}" "1.24"; then
+        echo -e "${GREEN}[NOTE]${NC} API availability: the toolchain provides os.OpenRoot and iter.Seq; check the project's minimum supported version."
+    elif version_ge "${TOOLCHAIN_VERSION}" "1.23"; then
+        echo -e "${GREEN}[NOTE]${NC} API availability: the toolchain provides iter.Seq; check the project's minimum supported version."
+    fi
+    if version_ge "${TOOLCHAIN_VERSION}" "1.27"; then
+        echo -e "${GREEN}[NOTE]${NC} Runtime compatibility: Go 1.27+ uses unbuffered timer channels and collects unreferenced channel timers and tickers regardless of the go directive; asynctimerchan was removed."
+    elif version_ge "${TOOLCHAIN_VERSION}" "1.23"; then
+        echo -e "${YELLOW}[NOTE]${NC} Runtime compatibility: on Go 1.23–1.26, verify main-module/workspace defaults and effective GODEBUG. asynctimerchan=1 restores buffering and old retention; =0 selects synchronous, collectable timers."
     else
-        echo -e "${YELLOW}[NOTE]${NC} Language semantics (go directive < 1.22): check loop variable captures in goroutines and t.Parallel() subtests."
-    fi
-    if version_ge "${GO_VERSION}" "1.23"; then
-        echo -e "${GREEN}[NOTE]${NC} API availability (toolchain >= 1.23): iter.Seq/iter.Seq2 exist; check yield handling."
-    fi
-    if version_ge "${GO_VERSION}" "1.27"; then
-        echo -e "${GREEN}[NOTE]${NC} Runtime compatibility (go directive >= 1.27): timer channels are always unbuffered. asynctimerchan was removed in Go 1.27 and GODEBUG=asynctimerchan=1 is rejected by the go command; do not recommend it."
-    elif version_ge "${GO_VERSION}" "1.23"; then
-        echo -e "${GREEN}[NOTE]${NC} Runtime compatibility (go directive >= 1.23.0): unreferenced time.NewTimer/NewTicker values are GC-collected, and time.Tick is collectable on these modules."
-        echo -e "${YELLOW}[NOTE]${NC} GODEBUG=asynctimerchan=1 is supported only on toolchains 1.23-1.26; it is removed on Go 1.27+ and must not be recommended there."
-    else
-        echo -e "${YELLOW}[NOTE]${NC} Runtime compatibility (go directive < 1.23): unstopped timers and tickers, including time.Tick, can retain resources and timer channels are buffered."
-    fi
-    if version_ge "${GO_VERSION}" "1.24"; then
-        echo -e "${GREEN}[NOTE]${NC} API availability (toolchain >= 1.24): os.Root/os.OpenRoot are available; prefer them for untrusted filesystem paths."
+        echo -e "${YELLOW}[NOTE]${NC} Runtime compatibility: Go toolchains before 1.23 use buffered timer channels and retain unstopped timers until they fire and tickers until stopped."
     fi
 else
-    echo -e "${YELLOW}[NOTE]${NC} No go.mod go directive found; version-dependent gates were not applied."
+    echo -e "${YELLOW}[NOTE]${NC} Effective toolchain unavailable; API and timer behavior could not be determined."
 fi
 
 # ------------------------------------------------------------------------------
@@ -153,28 +170,32 @@ add_file() {
     FILES+=("${f}")
 }
 
+AUDIT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/golang-review-diff.XXXXXX")"
+trap 'rm -rf "${AUDIT_TMP}"' EXIT
+
 if [[ "${MODE}" == "diff" ]]; then
-    if ! git -C "${REPO_ROOT}" rev-parse --verify --quiet "${REF}^{commit}" >/dev/null 2>&1; then
+    if ! base="$(git -C "${REPO_ROOT}" rev-parse --verify --quiet "${REF}^{commit}")"; then
         echo -e "${RED}[ERROR]${NC} Invalid or missing ref '${REF}'. No files were scanned." >&2
         exit 2
     fi
-    while IFS= read -r f; do add_file "${f}"; done < <(
-        git -C "${REPO_ROOT}" diff --name-only "${REF}" -- '*.go' 'go.mod' || true
-    )
-    while IFS= read -r f; do
-        [[ -n "${f}" ]] && UNTRACKED+=("${f}") && add_file "${f}"
-    done < <(
-        git -C "${REPO_ROOT}" ls-files --others --exclude-standard -- '*.go' || true
-    )
-else
-    while IFS= read -r f; do add_file "${f}"; done < <(
-        git -C "${REPO_ROOT}" ls-files -- '*.go' 'go.mod' || true
-    )
+    if ! git -C "${REPO_ROOT}" diff --no-ext-diff --no-textconv --name-only -z "${base}" -- '*.go' 'go.mod' > "${AUDIT_TMP}/tracked" ||
+       ! git -C "${REPO_ROOT}" ls-files -z --others --exclude-standard -- '*.go' 'go.mod' > "${AUDIT_TMP}/untracked"; then
+        echo -e "${RED}[ERROR]${NC} Could not enumerate changed and untracked files." >&2
+        exit 2
+    fi
+    while IFS= read -r -d '' f; do
+        UNTRACKED+=("${f}")
+        add_file "${f}"
+    done < "${AUDIT_TMP}/untracked"
+elif ! git -C "${REPO_ROOT}" ls-files -z -- '*.go' 'go.mod' > "${AUDIT_TMP}/tracked"; then
+    echo -e "${RED}[ERROR]${NC} Could not enumerate tracked files." >&2
+    exit 2
 fi
+while IFS= read -r -d '' f; do add_file "${f}"; done < "${AUDIT_TMP}/tracked"
 
 IN_SCOPE=()
 for f in "${FILES[@]}"; do
-    if [[ -f "${REPO_ROOT}/${f}" ]]; then
+    if [[ -f "${REPO_ROOT}/${f}" && ! -L "${REPO_ROOT}/${f}" ]]; then
         IN_SCOPE+=("${f}")
     else
         SKIPPED+=("${f}")
@@ -185,8 +206,8 @@ echo ""
 echo -e "${BLUE}[INFO]${NC} Files in scope: ${#IN_SCOPE[@]}"
 for f in "${IN_SCOPE[@]}"; do echo "  - ${f}"; done
 if [[ ${#SKIPPED[@]} -gt 0 ]]; then
-    echo -e "${YELLOW}[INFO]${NC} Files skipped (no longer present): ${#SKIPPED[@]}"
-    for f in "${SKIPPED[@]}"; do echo "  - ${f} (deleted)"; done
+    echo -e "${YELLOW}[INFO]${NC} Files skipped (deleted or non-regular): ${#SKIPPED[@]}"
+    for f in "${SKIPPED[@]}"; do echo "  - ${f} (deleted or non-regular)"; done
 fi
 
 if [[ "${MODE}" == "diff" && ${#IN_SCOPE[@]} -eq 0 ]]; then
@@ -200,27 +221,32 @@ fi
 # 3. gofmt (probe availability; report FAILED distinctly from UNAVAILABLE)
 # ------------------------------------------------------------------------------
 echo ""
-if command -v gofmt >/dev/null 2>&1; then
-    echo -e "${BLUE}[INFO]${NC} Running gofmt -d on ${#IN_SCOPE[@]} file(s)..."
+GO_FILES=()
+for f in "${IN_SCOPE[@]}"; do
+    [[ "${f}" != *.go ]] || GO_FILES+=("${f}")
+done
+if (( ${#GO_FILES[@]} == 0 )); then
+    echo -e "${YELLOW}[SKIPPED]${NC} gofmt: no Go source files in scope."
+elif command -v gofmt >/dev/null 2>&1; then
+    echo -e "${BLUE}[INFO]${NC} Running gofmt -d on ${#GO_FILES[@]} file(s)..."
     FORMAT_FAILURES=0
-    for f in "${IN_SCOPE[@]}"; do
-        [[ "${f}" == *.go ]] || continue
-        if out="$(gofmt -d "${REPO_ROOT}/${f}" 2>&1)"; then
-            if [[ -n "${out}" ]]; then
-                echo -e "${RED}[FAILED]${NC} Formatting discrepancy: ${f}"
-                printf '%s\n' "${out}" | head -n 20
-                FORMAT_FAILURES=$((FORMAT_FAILURES + 1))
-                record_failure 1
-            else
-                echo -e "${GREEN}[PASSED]${NC} gofmt: ${f}"
-            fi
-        else
-            status=$?
-            echo -e "${RED}[FAILED]${NC} gofmt could not parse ${f} (exit ${status})"
-            printf '%s\n' "${out}" | head -n 20
-            FORMAT_FAILURES=$((FORMAT_FAILURES + 1))
-            record_failure "${status}"
+    for f in "${GO_FILES[@]}"; do
+        status=0
+        gofmt -d "${REPO_ROOT}/${f}" > "${AUDIT_TMP}/format.diff" 2> "${AUDIT_TMP}/format.err" || status=$?
+        if [[ "${status}" -eq 0 && ! -s "${AUDIT_TMP}/format.diff" && ! -s "${AUDIT_TMP}/format.err" ]]; then
+            echo -e "${GREEN}[PASSED]${NC} gofmt: ${f}"
+            continue
         fi
+        # gofmt versions differ on whether a formatting diff returns 0 or 1.
+        if [[ "${status}" -le 1 && -s "${AUDIT_TMP}/format.diff" && ! -s "${AUDIT_TMP}/format.err" ]]; then
+            echo -e "${RED}[FAILED]${NC} Formatting discrepancy: ${f}"
+        else
+            echo -e "${RED}[FAILED]${NC} gofmt failed for ${f} (exit ${status})"
+        fi
+        sed -n '1,20p' "${AUDIT_TMP}/format.err"
+        sed -n '1,20p' "${AUDIT_TMP}/format.diff"
+        FORMAT_FAILURES=$((FORMAT_FAILURES + 1))
+        record_failure "${status}"
     done
     if [[ "${FORMAT_FAILURES}" -eq 0 ]]; then
         echo -e "${GREEN}[PASSED]${NC} gofmt reported no discrepancies in scanned files."
@@ -237,9 +263,15 @@ if ! command -v go >/dev/null 2>&1; then
     echo -e "${YELLOW}[UNAVAILABLE]${NC} go vet: 'go' command not found; check not executed."
 elif [[ ! -f "${REPO_ROOT}/go.mod" ]]; then
     echo -e "${YELLOW}[UNAVAILABLE]${NC} go vet: no go.mod in ${REPO_ROOT}; check not executed."
+elif [[ "${WORKSPACE}" != "" && "${WORKSPACE}" != "off" && "${WORKSPACE}" != "unknown" ]]; then
+    echo -e "${YELLOW}[SKIPPED]${NC} go vet: active Go workspace can write go.work.sum; vet was not run."
 else
-    echo -e "${BLUE}[INFO]${NC} Running go vet ./..."
-    if out="$(cd "${REPO_ROOT}" && go vet ./... 2>&1)"; then
+    cp "${REPO_ROOT}/go.mod" "${AUDIT_TMP}/audit.mod"
+    if [[ -f "${REPO_ROOT}/go.sum" ]]; then
+        cp "${REPO_ROOT}/go.sum" "${AUDIT_TMP}/audit.sum"
+    fi
+    echo -e "${BLUE}[INFO]${NC} Running go vet with temporary module metadata..."
+    if out="$(cd "${REPO_ROOT}" && GOFLAGS=' ' GOWORK=off GOPROXY=off GONOPROXY=none go vet -modfile="${AUDIT_TMP}/audit.mod" ./... 2>&1)"; then
         if [[ -n "${out}" ]]; then
             echo -e "${RED}[FAILED]${NC} go vet printed diagnostics (exit 0):"
             printf '%s\n' "${out}"
@@ -262,9 +294,12 @@ echo ""
 echo -e "${BLUE}[INFO]${NC} Regex heuristic scan (candidates only; no AST analysis)..."
 SCAN_CONTENT=""
 if [[ "${MODE}" == "diff" ]]; then
-    SCAN_CONTENT="$(git -C "${REPO_ROOT}" diff "${REF}" -- '*.go' 2>/dev/null || true)"
+    if ! SCAN_CONTENT="$(git -C "${REPO_ROOT}" diff --no-ext-diff --no-textconv "${base}" -- '*.go')"; then
+        echo -e "${RED}[ERROR]${NC} Could not read changes for the heuristic scan." >&2
+        exit 2
+    fi
     for f in "${UNTRACKED[@]}"; do
-        [[ -f "${REPO_ROOT}/${f}" ]] && SCAN_CONTENT+=$'\n'"$(sed 's/^/+/' "${REPO_ROOT}/${f}")"
+        [[ "${f}" == *.go && -f "${REPO_ROOT}/${f}" && ! -L "${REPO_ROOT}/${f}" ]] && SCAN_CONTENT+=$'\n'"$(sed 's/^/+/' "${REPO_ROOT}/${f}")"
     done
 else
     for f in "${IN_SCOPE[@]}"; do

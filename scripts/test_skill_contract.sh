@@ -9,6 +9,14 @@
 
 set -euo pipefail
 
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    echo "test_skill_contract.sh requires Bash 4.4 or newer." >&2
+    exit 2
+fi
+export GIT_OPTIONAL_LOCKS=0
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
+export GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HARVESTER="${SKILL_ROOT}/scripts/review_diff.sh"
@@ -34,7 +42,8 @@ clean_output() {
 copy_repo() {
     local dest="$1"
     mkdir -p "${dest}"
-    (cd "${SKILL_ROOT}" && tar -cf - --exclude='./.git' --exclude='./node_modules' .) | tar -xf - -C "${dest}"
+    (cd "${SKILL_ROOT}" && tar -cf - --exclude='./.git' --exclude='./node_modules' --exclude='./.pnpm-store' --exclude='./.zvec-grep' --exclude='./docs/tasks' .) |
+        tar -xf - -C "${dest}"
 }
 
 new_case() {
@@ -90,16 +99,6 @@ expect_validator_multi() {
         fi
     done
     if [[ -z "${reason}" ]]; then record_pass "${name}"; else record_fail "${name}" "${reason}"; fi
-}
-
-new_git_repo_version() {
-    local dir="$1" version="$2"
-    printf 'module example.com/fixture\n\ngo %s\n' "${version}" > "${dir}/go.mod"
-    git -C "${dir}" add go.mod
-    if ! git -C "${dir}" diff --cached --quiet; then
-        git -C "${dir}" commit -qm "set go ${version}"
-    fi
-    echo "${dir}"
 }
 
 new_git_repo() {
@@ -260,8 +259,9 @@ expect_harvester "harvester/empty-diff" "${EMPTY_REPO}" 0 \
 CHANGED_REPO="$(new_git_repo changed_files)"
 printf 'package main\n\nfunc main() {\n\tch := make(chan int)\n\t_ = ch\n}\n' > "${CHANGED_REPO}/main.go"
 expect_harvester "harvester/changed-files" "${CHANGED_REPO}" 0 \
-    'Files in scope: 1|\[CANDIDATE\] \[GR-CONC\]' 'Mode: FULL AUDIT'
-if grep -q '  - main.go' "${TMP_ROOT}/harvester_changed-files.clean"; then
+    'Files in scope: 1' 'Mode: FULL AUDIT'
+if grep -q '  - main.go' "${TMP_ROOT}/harvester_changed-files.clean" &&
+   grep -q '\[CANDIDATE\] \[GR-CONC\]' "${TMP_ROOT}/harvester_changed-files.clean"; then
     record_pass "harvester/exact-file-reporting"
 else
     record_fail "harvester/exact-file-reporting" "main.go not listed in scope"
@@ -270,7 +270,7 @@ fi
 UNTRACKED_REPO="$(new_git_repo untracked_file)"
 printf 'package main\n\nvar extra = 1\n' > "${UNTRACKED_REPO}/extra.go"
 expect_harvester "harvester/untracked-file" "${UNTRACKED_REPO}" 0 \
-    'Files in scope: 1|  - extra.go' 'Empty diff'
+    '  - extra.go' 'Empty diff'
 
 FULL_REPO="$(new_git_repo full_audit)"
 for i in $(seq 1 35); do
@@ -283,12 +283,51 @@ done
     git commit -qm "add generated files"
 )
 expect_harvester "harvester/full-audit-no-truncation" "${FULL_REPO}" 0 \
-    'Mode: FULL AUDIT|Files in scope: 37|  - gen_35.go' 'Empty diff' --all
+    'Files in scope: 37' 'Empty diff' --all
+if grep -q '  - gen_35.go' "${TMP_ROOT}/harvester_full-audit-no-truncation.clean"; then
+    record_pass "harvester/full-audit-last-file"
+else
+    record_fail "harvester/full-audit-last-file" "gen_35.go not listed"
+fi
 expect_harvester "harvester/full-audit-rejects-ref" "${FULL_REPO}" 2 \
     '--all cannot be combined with a ref argument' '' --all HEAD
 
 expect_harvester "harvester/invalid-ref" "${EMPTY_REPO}" 2 \
     'Invalid or missing ref' '' does-not-exist
+
+expect_harvester "harvester/invalid-option" "${EMPTY_REPO}" 2 'Unknown option' '' --bogus
+
+UNUSUAL_REPO="$(new_git_repo unusual_paths)"
+printf 'package main\n\nvar Unicode = 1\n' > "${UNUSUAL_REPO}/δ.go"
+printf 'package main\n\nvar LineBreak = 1\n' > "${UNUSUAL_REPO}/"$'line\nbreak.go'
+expect_harvester "harvester/untracked-unusual-paths" "${UNUSUAL_REPO}" 0 'Files scanned: 2' 'Empty diff'
+git -C "${UNUSUAL_REPO}" add -- '*.go'
+git -C "${UNUSUAL_REPO}" commit -qm 'track unusual paths'
+printf '\n// changed\n' >> "${UNUSUAL_REPO}/δ.go"
+printf '\n// changed\n' >> "${UNUSUAL_REPO}/"$'line\nbreak.go'
+expect_harvester "harvester/tracked-unusual-paths" "${UNUSUAL_REPO}" 0 'Files scanned: 2' 'Empty diff'
+
+NO_GO_REPO="${TMP_ROOT}/empty-full"
+mkdir "${NO_GO_REPO}"
+git -C "${NO_GO_REPO}" init -qb main
+expect_harvester "harvester/full-no-go-files" "${NO_GO_REPO}" 0 \
+    '\[SKIPPED\] gofmt: no Go source files' '\[PASSED\]' --all
+printf 'module example.com/onlymod\n\ngo 1.22\n' > "${NO_GO_REPO}/go.mod"
+git -C "${NO_GO_REPO}" -c user.name="Contract Test" -c user.email=test@example.invalid commit -qm empty --allow-empty
+expect_harvester "harvester/untracked-module" "${NO_GO_REPO}" 1 '  - go.mod' 'Empty diff'
+
+GIT_SHIM="${TMP_ROOT}/git-shim"
+mkdir "${GIT_SHIM}"
+cat > "${GIT_SHIM}/git" <<'GIT_SHIM_SCRIPT'
+#!/usr/bin/env bash
+if [[ "$3" == diff ]]; then
+    exit 7
+fi
+exec "${FIXTURE_GIT}" "$@"
+GIT_SHIM_SCRIPT
+chmod +x "${GIT_SHIM}/git"
+FIXTURE_GIT="$(command -v git)" PATH="${GIT_SHIM}:${PATH}" \
+    expect_harvester "harvester/discovery-failure" "${EMPTY_REPO}" 2 'Could not enumerate' 'Empty diff'
 
 # --- Harvester: tool status and exit propagation -------------------------------
 FAIL_REPO="$(new_git_repo command_failure)"
@@ -300,7 +339,7 @@ chmod +x "${FAKE_BIN}/gofmt"
 if (cd "${FAIL_REPO}" && PATH="${FAKE_BIN}:${PATH}" bash "${HARVESTER}" HEAD) \
         > "${TMP_ROOT}/command_failure.out" 2>&1; then status=0; else status=$?; fi
 clean_output "${TMP_ROOT}/command_failure.out" "${TMP_ROOT}/command_failure.clean"
-if [[ "${status}" -ne 0 ]] && grep -q 'simulated gofmt failure' "${TMP_ROOT}/command_failure.clean" \
+if [[ "${status}" -eq 3 ]] && grep -q 'simulated gofmt failure' "${TMP_ROOT}/command_failure.clean" \
         && grep -q '\[FAILED\]' "${TMP_ROOT}/command_failure.clean"; then
     record_pass "harvester/command-failure-propagation"
 else
@@ -312,7 +351,7 @@ printf 'package main\n\nfunc main( {\n' > "${PARSE_REPO}/main.go"
 if (cd "${PARSE_REPO}" && bash "${HARVESTER}" HEAD) \
         > "${TMP_ROOT}/gofmt_parse.out" 2>&1; then status=0; else status=$?; fi
 clean_output "${TMP_ROOT}/gofmt_parse.out" "${TMP_ROOT}/gofmt_parse.clean"
-if [[ "${status}" -ne 0 ]] && grep -q 'gofmt could not parse' "${TMP_ROOT}/gofmt_parse.clean" \
+if [[ "${status}" -ne 0 ]] && grep -q 'gofmt failed for' "${TMP_ROOT}/gofmt_parse.clean" \
         && grep -q '\[FAILED\]' "${TMP_ROOT}/gofmt_parse.clean"; then
     record_pass "harvester/gofmt-failure-propagation"
 else
@@ -337,25 +376,69 @@ STAGED_REPO="$(new_git_repo staged_only)"
 printf 'package main\n\n// staged change\nfunc main() {}\n' > "${STAGED_REPO}/main.go"
 git -C "${STAGED_REPO}" add main.go
 expect_harvester "harvester/staged-only-changes" "${STAGED_REPO}" 0 \
-    'Files in scope: 1|  - main.go' 'Empty diff'
+    '  - main.go' 'Empty diff'
 
-# --- Harvester: timer/ticker version boundaries --------------------------------
-REPO_122="$(new_git_repo_version "$(new_git_repo timer_122)" '1.22')"
-expect_harvester "harvester/go122-timer-band" "${REPO_122}" 0 \
-    'go directive < 1.23' 'asynctimerchan=1 is supported only'
+LARGE_REPO="$(new_git_repo large_formatter_output)"
+{
+    printf 'package main\n'
+    awk 'BEGIN { for (i=0; i<20000; i++) printf "var x%d=  %d\n", i, i }'
+} > "${LARGE_REPO}/main.go"
+PATH="${VET_BIN}:${PATH}" expect_harvester "harvester/large-formatter-output" "${LARGE_REPO}" 1 \
+    'Evidence harvest complete' ''
+if grep -q 'Formatting discrepancy' "${TMP_ROOT}/harvester_large-formatter-output.clean" &&
+   grep -q '\[FAILED\] go vet exited 5' "${TMP_ROOT}/harvester_large-formatter-output.clean"; then
+    record_pass "harvester/large-formatter-keeps-vet"
+else
+    record_fail "harvester/large-formatter-keeps-vet" "gofmt failure or vet invocation missing"
+fi
 
-REPO_123="$(new_git_repo_version "$(new_git_repo timer_123)" '1.23')"
-expect_harvester "harvester/go123-timer-band" "${REPO_123}" 0 \
-    'go directive >= 1.23.0|asynctimerchan=1 is supported only on toolchains 1.23-1.26' ''
+PATH="${FAKE_BIN}:${VET_BIN}:${PATH}" \
+    expect_harvester "harvester/first-tool-failure-wins" "${FAIL_REPO}" 3 'go vet exited 5' ''
 
-REPO_126="$(new_git_repo_version "$(new_git_repo timer_126)" '1.26')"
-expect_harvester "harvester/go126-timer-band" "${REPO_126}" 0 \
-    'go directive >= 1.23.0|asynctimerchan=1 is supported only on toolchains 1.23-1.26' ''
+MODULE_REPO="$(new_git_repo vet_read_only)"
+mkdir "${MODULE_REPO}/local"
+printf 'module example.com/local\n\ngo 1.22\n' > "${MODULE_REPO}/local/go.mod"
+printf 'package local\n' > "${MODULE_REPO}/local/local.go"
+printf '\nreplace example.com/local => ./local\n' >> "${MODULE_REPO}/go.mod"
+printf 'package main\n\nimport _ "example.com/local"\n\nfunc main() {}\n' > "${MODULE_REPO}/main.go"
+cp "${MODULE_REPO}/go.mod" "${TMP_ROOT}/original.mod"
+GOFLAGS=-mod=mod expect_harvester "harvester/does-not-inherit-mutable-module-mode" "${MODULE_REPO}" 1 \
+    '\[FAILED\] go vet' ''
+if cmp -s "${TMP_ROOT}/original.mod" "${MODULE_REPO}/go.mod" && [[ ! -e "${MODULE_REPO}/go.sum" ]]; then
+    record_pass "harvester/vet-preserves-module-metadata"
+else
+    record_fail "harvester/vet-preserves-module-metadata" "module metadata changed"
+fi
 
-REPO_127="$(new_git_repo_version "$(new_git_repo timer_127)" '1.27')"
-expect_harvester "harvester/go127-timer-band" "${REPO_127}" 0 \
-    'go directive >= 1.27|asynctimerchan was removed in Go 1.27|GODEBUG=asynctimerchan=1 is rejected' \
-    'asynctimerchan=1 is supported only on toolchains 1.23-1.26'
+# --- Harvester: effective toolchain and module directive can differ -----------
+TIMER_BIN="${TMP_ROOT}/timer-bin"
+mkdir -p "${TIMER_BIN}"
+cat > "${TIMER_BIN}/go" <<'GO_SHIM'
+#!/usr/bin/env bash
+if [[ "$1" == env ]]; then
+    printf '%s\n%s\n' "${FIXTURE_GO_VERSION}" "${FIXTURE_GO_WORKSPACE:-}"
+fi
+GO_SHIM
+chmod +x "${TIMER_BIN}/go"
+
+REPO_122="$(new_git_repo timer_122)"
+PATH="${TIMER_BIN}:${PATH}" FIXTURE_GO_VERSION=go1.22.12 \
+    expect_harvester "harvester/go122-timer-band" "${REPO_122}" 0 \
+        'before 1.23 use buffered timer channels' 'restores buffering'
+
+for version in 1.23.0 1.26.4; do
+    PATH="${TIMER_BIN}:${PATH}" FIXTURE_GO_VERSION="go${version}" \
+        expect_harvester "harvester/go${version}-timer-band" "${REPO_122}" 0 \
+            'asynctimerchan=1 restores buffering and old retention' 'asynctimerchan was removed'
+done
+PATH="${TIMER_BIN}:${PATH}" FIXTURE_GO_VERSION=go1.27.4 \
+    expect_harvester "harvester/go127-with-old-directive" "${REPO_122}" 0 \
+        'Go 1.27\+ uses unbuffered timer channels.*regardless of the go directive' 'restores buffering'
+
+printf '\n// changed\n' >> "${REPO_122}/main.go"
+PATH="${TIMER_BIN}:${PATH}" FIXTURE_GO_VERSION=go1.27.4 FIXTURE_GO_WORKSPACE="${REPO_122}/go.work" \
+    expect_harvester "harvester/active-workspace-skips-vet" "${REPO_122}" 0 \
+        '\[SKIPPED\] go vet: active Go workspace' '\[PASSED\] go vet'
 
 NO_MOD_REPO="${TMP_ROOT}/no_mod_repo"
 mkdir -p "${NO_MOD_REPO}"
@@ -374,7 +457,7 @@ expect_harvester "harvester/unavailable-vs-failed" "${NO_MOD_REPO}" 0 \
 
 SHIM="${TMP_ROOT}/shim"
 mkdir -p "${SHIM}"
-for tool in git sed grep awk head dirname cat; do
+for tool in git sed grep awk head dirname cat mktemp rm; do
     resolved="$(command -v "${tool}" || true)"
     [[ -n "${resolved}" ]] && ln -s "${resolved}" "${SHIM}/${tool}"
 done
@@ -383,7 +466,8 @@ if (cd "${FAIL_REPO}" && env -i PATH="${SHIM}" HOME="${HOME}" "${BASH_BIN}" "${H
         > "${TMP_ROOT}/unavailable_tools.out" 2>&1; then status=0; else status=$?; fi
 clean_output "${TMP_ROOT}/unavailable_tools.out" "${TMP_ROOT}/unavailable_tools.clean"
 if [[ "${status}" -eq 0 ]] && grep -q '\[UNAVAILABLE\] gofmt' "${TMP_ROOT}/unavailable_tools.clean" \
-        && grep -q '\[UNAVAILABLE\] go vet' "${TMP_ROOT}/unavailable_tools.clean"; then
+        && grep -q '\[UNAVAILABLE\] go vet' "${TMP_ROOT}/unavailable_tools.clean" \
+        && ! grep -q '\[PASSED\]' "${TMP_ROOT}/unavailable_tools.clean"; then
     record_pass "harvester/unavailable-tools-distinct"
 else
     record_fail "harvester/unavailable-tools-distinct" "expected UNAVAILABLE statuses and exit 0"

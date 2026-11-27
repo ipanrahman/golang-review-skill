@@ -45,7 +45,7 @@ Covers 31 cases: validator success/failure, missing references, broken routing, 
 
 ## 3. Read-Only Evidence Harvester (`review_diff.sh`)
 
-Collects deterministic evidence for a review. It does not modify source files, does not install tools, and exits non-zero when a deterministic check fails.
+Collects evidence for a review with Bash 4.4+. The script uses a temporary copy of Go module metadata for vet and exits nonzero when a deterministic check fails.
 
 ### Modes
 
@@ -59,18 +59,21 @@ Diff mode reports an empty diff explicitly and does **not** substitute a full au
 
 ### Checks and statuses
 
-- `gofmt -d` and `go vet ./...` are probed with `command -v`. A missing tool is reported as `[UNAVAILABLE]`, not as a failed check.
+- `gofmt -d` and `go vet` are probed with `command -v`. A missing tool is reported as `[UNAVAILABLE]`. With zero Go sources, gofmt is `[SKIPPED]`. With an active Go workspace, vet is `[SKIPPED]` because Go can update `go.work.sum`. Otherwise vet uses temporary module metadata, normal module/vendor defaults, and dependencies and toolchains already available locally. A package that needs unavailable dependencies can make vet fail.
 - Executed checks are reported as `[PASSED]` or `[FAILED]` with the command's exit status.
 - Regex pattern hits are labelled `[CANDIDATE]`. They are heuristic leads, **not** AST analysis and not proof of a defect. They never affect the exit status.
-- Version notes distinguish language semantics (`go` directive), API availability (toolchain), and runtime compatibility (`go` directive plus `GODEBUG`); if `go.mod` is absent, version gates are not applied.
+- Version notes distinguish per-file language semantics, API availability in the selected toolchain, and runtime compatibility. On Go 1.23–1.26 the notes ask the reviewer to verify effective compatibility settings.
 
 ### Exit codes
 
 | Code | Meaning |
 | :--- | :--- |
 | `0` | No deterministic check failed (including an empty diff) |
-| `1` | At least one deterministic check failed |
-| `2` | Usage error, not a Git repository, or invalid ref |
+| `1` | Formatting discrepancy, diagnostics with a zero tool exit, or a tool failure outside the propagatable range |
+| `2` | Usage, unsupported Bash, or Git discovery error |
+| `1–125` | Exit from the first failed deterministic tool, when available |
+
+Exit codes can overlap. The labeled output identifies the failing check or discovery step.
 
 ---
 
@@ -98,4 +101,4 @@ Working-tree mode and Git index mode are separate. A `0755` working-tree file wh
 
 ## 6. Version-Aware Rules
 
-Three axes apply: language semantics come from the `go` directive; standard-library API availability comes from the minimum toolchain; runtime compatibility behavior comes from the toolchain plus `go.mod` settings such as the `go` line and `GODEBUG`. Timer/ticker rules use three bands: Go < 1.23 (buffered channels, unstopped timers can leak); Go 1.23–1.26 (`go 1.23.0+` modules collect unreferenced timers, and `GODEBUG=asynctimerchan=1` restores buffered channels); Go 1.27+ (`asynctimerchan` removed, channels always unbuffered, `asynctimerchan=1` rejected). See [`SKILL.md`](../SKILL.md) § Version-Aware Review Rules and [`../references/concurrency-and-context.md`](../references/concurrency-and-context.md) for the full gates and false-positive exceptions.
+Use the selected toolchain for standard-library API availability, and the effective per-file language version for language rules. For runtime compatibility, check the actual toolchain, main module or workspace defaults, and GODEBUG overrides. Before Go 1.23, timer channels are buffered and unstopped timers and tickers can be retained. On Go 1.23–1.26, `asynctimerchan=1` restores buffering and old retention. Go 1.27+ removes the setting and uses synchronous, collectable channel timers regardless of the module directive. See the [skill version rules](../SKILL.md#version-aware-review-rules) and the [concurrency reference](../references/concurrency-and-context.md).
