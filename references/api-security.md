@@ -101,7 +101,7 @@ u, err := store.UpdateProfile(ctx, viewer.ID, in.DisplayName)
 ## API5:2023 Broken Function Level Authorization
 
 - **Detection:** Administrative or privileged routes lack a role/permission check; HTTP method trust is assumed; a group middleware is skipped for one handler.
-- **Go-specific checks:** Enforce authorization per handler or per router group, not only at the UI. On Go 1.22+, register method-specific patterns (`"DELETE /admin/users/{id}"`); on older versions validate `r.Method` explicitly. Do not infer privilege from `Referer` or origin alone.
+- **Go-specific checks:** Enforce authorization per handler or per router group, not only at the UI. With Go 1.22+ extended matching enabled, register method-specific patterns (`"DELETE /admin/users/{id}"`); with legacy matching validate `r.Method` explicitly. Do not infer privilege from `Referer` or origin alone.
 - **Evidence:** Route table, middleware chain, role predicate, and a concrete lower-privileged request that reaches the handler.
 - **False positives:** Routes intentionally public and documented as such; privileged access guaranteed by a verified mTLS identity with application-layer mapping.
 - **Mappings:** ASVS v5.0.0-8.2.1, v5.0.0-8.3.1; CWE-862, CWE-863, CWE-306.
@@ -129,7 +129,7 @@ u, err := store.UpdateProfile(ctx, viewer.ID, in.DisplayName)
 
 - **Detection:** Debug endpoints, `pprof`, verbose errors, permissive CORS, missing TLS, missing security headers, exposed docs, or default credentials in production configuration.
 - **Go-specific checks:** Register diagnostics only in development builds; set CORS origins explicitly; set `Content-Type` and `nosniff`; set server timeouts; disable directory listings and static file serving from writable directories.
-- **Version gate:** `net/http.ServeMux` pattern behavior changed in Go 1.22; verify route matching against the declared version before reporting method or wildcard bypasses.
+- **Version gate:** `net/http.ServeMux` pattern behavior changed in Go 1.22; verify route matching against the effective toolchain and `httpmuxgo121` compatibility setting before reporting method or wildcard bypasses.
 - **Evidence:** Config or registration line, production reachability, and the resulting exposure.
 - **False positives:** Diagnostics bound to loopback with verified network isolation; test configurations not shipped to production.
 - **Mappings:** ASVS v5.0.0-13.4.2, v5.0.0-13.4.5, v5.0.0-3.4.2, v5.0.0-3.4.3, v5.0.0-12.1.1; CWE-16, CWE-693, CWE-1188.

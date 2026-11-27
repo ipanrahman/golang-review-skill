@@ -3,18 +3,7 @@ name: golang-review
 description: "Use when reviewing Go code, pull requests, diffs, or bug-fix patches for correctness, concurrency safety, security vulnerabilities (OWASP web, API, and AI), memory/resource leaks, and production readiness."
 metadata:
   category: discipline
-  triggers:
-    - "go code review"
-    - "review go pr"
-    - "golang diff"
-    - "goroutine leak"
-    - "data race"
-    - "go.mod"
-    - "nil pointer dereference"
-    - "go security review"
-    - "owasp go review"
-    - "mcp server review"
-    - "llm code review"
+  triggers: "go code review, review go pr, golang diff, goroutine leak, data race, go.mod, nil pointer dereference, go security review, owasp go review, mcp server review, llm code review"
 ---
 
 # golang-review
@@ -49,10 +38,10 @@ Load **only** the reference files matching the categories present in the diff to
 | Category | Topics Covered | Reference File | Activation | Version Gates |
 | :--- | :--- | :--- | :--- | :--- |
 | **Correctness & Errors** | `errors.Is/As/Join`, typed nil vs interface nil, slice aliasing, loop scopes | [`references/correctness-and-error-handling.md`](references/correctness-and-error-handling.md) | Error handling, nil, slices/maps | Loop scope: Go < 1.22 |
-| **Concurrency & Context** | Goroutine leaks, mutex copy-by-value, channel deadlocks, context propagation, **Go 1.23+ iterators (`iter.Seq`) yield handling**, `sync.OnceValue` | [`references/concurrency-and-context.md`](references/concurrency-and-context.md) | Concurrency, cancellation | Iterators: Go >= 1.23; Timer GC: Go >= 1.23; `asynctimerchan` removed in Go 1.27 |
+| **Concurrency & Context** | Goroutine leaks, mutex copy-by-value, channel deadlocks, context propagation, **Go 1.23+ iterators (`iter.Seq`) yield handling**, `sync.OnceValue` | [`references/concurrency-and-context.md`](references/concurrency-and-context.md) | Concurrency, cancellation | Iterators: Go >= 1.23; Timer behavior: effective toolchain and GODEBUG |
 | **Go Security** | SQL/ORM injection, command/argument injection, XSS, SSRF, path traversal, deserialization, crypto, secrets, sensitive data, access control, error handling | [`references/security.md`](references/security.md) | Security-sensitive Go code | `os.Root`: Go >= 1.24; `net/netip`: Go >= 1.18 |
 | **OWASP Application Security** | OWASP Top 10 2025 category mapping, ASVS 5.0.0, CWE | [`references/owasp-security.md`](references/owasp-security.md) | Application security review | ASVS IDs are v5.0.0-specific |
-| **API Security** | OWASP API Top 10 2023, BOLA/BOPLA, token verification, mass assignment, resource limits, framework notes | [`references/api-security.md`](references/api-security.md) | HTTP handlers, middleware, APIs | `ServeMux` patterns: Go >= 1.22 |
+| **API Security** | OWASP API Top 10 2023, BOLA/BOPLA, token verification, mass assignment, resource limits, framework notes | [`references/api-security.md`](references/api-security.md) | HTTP handlers, middleware, APIs | `ServeMux` patterns: Go 1.22+ with extended matching enabled |
 | **AI Application Security** | Prompt injection, output handling, agency, tool misuse, memory poisoning, MCP/skill trust, credential exfiltration, inter-agent trust, consumption | [`references/ai-agent-security.md`](references/ai-agent-security.md) | LLM, agent, MCP, or RAG code | Version-independent |
 | **Performance & Resources** | HTTP `Body.Close()`, `sql.Rows` leaks, `defer` in loops, slice memory retention, **HTTP timeouts (Slowloris)**, **struct field alignment** | [`references/performance-and-resource-management.md`](references/performance-and-resource-management.md) | Resource lifecycles, hot paths | Struct align: 64-bit only |
 | **Architecture** | Package cyclic dependencies, interface pollution, global state, API contracts | [`references/architecture-and-maintainability.md`](references/architecture-and-maintainability.md) | Package/API structure | — |
@@ -69,17 +58,18 @@ Read `go.mod` first: the `go` directive is the primary version signal. Apply thr
 | :--- | :--- | :--- |
 | **Language semantics** | `go` directive in `go.mod`, plus per-file `//go:build go1.x` constraints | Loop-variable scoping, language built-ins |
 | **Standard-library API availability** | Minimum toolchain that provides the API | `iter.Seq`, `os.OpenRoot`, `log/slog`, `slices`/`maps`, `net/netip` |
-| **Runtime compatibility behavior** | Toolchain that runs the code, plus `go.mod` compatibility settings (`go` line and `GODEBUG`) | Timer/ticker collection, GODEBUG defaults |
+| **Runtime compatibility behavior** | Effective toolchain, main module or workspace defaults, and applicable GODEBUG overrides | Timer/ticker collection, GODEBUG defaults |
 
-A `toolchain` directive selects which toolchain is used; it does not change the language version. If `go.mod` is absent, state that version gates could not be applied instead of guessing.
+A `toolchain` directive suggests a minimum toolchain for the active module or workspace. Check the selected toolchain in context, including `GOTOOLCHAIN`. The directive does not change the language version. If `go.mod` is absent, state that version gates could not be applied instead of guessing.
 
-- **Language semantics:** With **Go < 1.22**, loop variables are shared across iterations; flag captures in goroutines and `t.Parallel()` subtests and require local shadowing or parameter passing. With **Go >= 1.22**, loop variables have per-iteration scope; do NOT flag captures. This is a language-spec change, not a toolchain optimization.
-- **Standard-library API availability:** Verify the API against the toolchain before claiming it exists. `net/netip` is Go 1.18+; `log/slog`, `slices`/`maps`, `context.WithoutCancel`, and `sync.OnceValue`/`OnceValues` are Go 1.21+; `iter.Seq`/`iter.Seq2` are Go 1.23+; `os.Root`/`os.OpenRoot` are Go 1.24+ (prefer them over lexical `filepath.Clean`/`Rel` checks). The `go` directive affects `go vet` standard-version diagnostics but does not remove an API from a newer toolchain.
-- **Runtime compatibility behavior:** Apply the correct band before reporting a timer or ticker issue.
-  - **Go < 1.23 (module `go` directive):** timer and ticker channels are buffered, so `Stop()`/`Reset()` can leave stale values. Unreferenced `time.NewTimer`, `time.NewTicker`, and `time.Tick` can retain runtime resources; an unstopped timer is a valid leak finding.
-  - **Go 1.23–1.26:** when the main module declares `go 1.23.0` or later, unreferenced timers and tickers are garbage-collected and timer channels are unbuffered. On toolchains 1.23–1.26, `GODEBUG=asynctimerchan=1` restores the old buffered-channel behavior; it does not restore the old collection behavior. `time.Tick` is collectable on these modules even though it has no `Stop()` method.
-  - **Go 1.27+:** `asynctimerchan` is permanently removed. Timer channels are always unbuffered regardless of `GODEBUG` or the `go` directive. `GODEBUG=asynctimerchan=1` is rejected by the `go` command on Go 1.27+ and must never be recommended. Timer/ticker garbage-collection behavior stays as in Go 1.23+.
-  - State the `go.mod` gate, the effective toolchain band, and any relevant `GODEBUG` setting before reporting a timer or ticker leak. Calling `Stop()` remains best practice on every version.
+- **Language semantics:** For **Go < 1.22**, variables declared by the loop are shared across iterations. In **Go >= 1.22**, those variables have per-iteration scope. Variables assigned by the loop with `=` remain shared. Check per-file build constraints and trace reuse before reporting a capture.
+- **Standard-library API availability:** Verify the API against the selected toolchain and the project's minimum supported Go version. `net/netip` is Go 1.18+; `log/slog`, `slices`/`maps`, `context.WithoutCancel`, and `sync.OnceValue`/`OnceValues` are Go 1.21+; `iter.Seq`/`iter.Seq2` are Go 1.23+; `os.Root`/`os.OpenRoot` are Go 1.24+. Go 1.23+ `go vet` checks APIs against the effective language version via `stdversion`. Go 1.27+ also enables that check in `go test` by default.
+- **Runtime compatibility behavior:** Apply the effective timer mode before reporting a finding.
+  - **Go < 1.23 toolchains:** Channel timers and tickers are buffered. An unreferenced, unstopped timer can be retained until it fires. An unstopped ticker, including one created by `time.Tick`, can be retained indefinitely.
+  - **Go 1.23–1.26 toolchains:** A main module with `go 1.23.0` or later defaults to synchronous channels and collection of unreferenced timers and tickers. Older compatibility defaults can select the legacy behavior. Check `go.work`, `godebug`, `//go:debug`, and the runtime `GODEBUG` environment. `asynctimerchan=1` restores buffering and old retention. `asynctimerchan=0` enables the new behavior, while `asynctimerchan=2` uses buffering with collection.
+  - **Go 1.27+:** `asynctimerchan` was removed in Go 1.27. Timer channels are always unbuffered and unreferenced timers and tickers can be collected regardless of the `go` directive. The Go command rejects an old setting value in a build directive. A process started with an old value in `GODEBUG` fails at runtime.
+  - Check reachability and stop timers or tickers when functionality requires cancellation. Scope these rules to channel-based timers and tickers. [Go timer changes](https://go.dev/wiki/Go123Timer) · [GODEBUG compatibility](https://go.dev/doc/godebug)
+
 - **Target architecture** (not a Go version axis): On 64-bit architectures, flag suboptimal struct field ordering causing excessive padding only when the type is instantiated at high volume. Regressions in this rule must state the architecture assumption.
 
 ## Review Workflow

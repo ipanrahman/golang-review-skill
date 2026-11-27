@@ -6,14 +6,14 @@ This directory contains the contract validator, its regression tests, and the re
 
 ## 1. Skill Contract Validator (`validate_skill.sh`)
 
-Validates the repository contract. Paths are resolved from the script's own location, so it works from any working directory.
+Validates the repository contract from any working directory. Use Bash 4.4+ and install the locked Node.js development dependencies with `pnpm install --frozen-lockfile`.
 
 ### What it checks
 
-- Required files and references exist; scripts are executable.
-- Frontmatter delimiters and required fields in [`SKILL.md`](../SKILL.md), reference files, and templates.
+- Required files and references exist. Scripts and the commit hook have executable working-tree modes and executable Git index modes when run in a Git checkout.
+- YAML frontmatter syntax, delimiters, required fields, and skill metadata types in [`SKILL.md`](../SKILL.md), reference files, and templates.
 - Exactly one explicit routing row per reference in `SKILL.md`, with a non-empty activation condition.
-- Every internal Markdown link and backticked `.md` reference resolves, including in untracked and newly created Markdown files (`.git`, `node_modules`, and generated build directories are excluded).
+- Rendered local Markdown links resolve relative to the document, with heading fragments checked for Markdown targets. Named `.md` references in backticks also resolve. Discovery includes tracked and non-ignored untracked Markdown.
 - One finding contract: severity `P0|P1|P2|P3`, confidence `High|Medium|Low`, identifiers `GR-<CATEGORY>-<NNN>`, and the required finding fields across `SKILL.md` and both templates. The emitted-ID check scans contract files only; historical audit reports use `GR-AUDIT-NNN` and are not scanned.
 - Canonical ownership of security checks via the `scope` frontmatter field.
 - OWASP Top 10 2025, API Top 10 2023, LLM/agentic 2026 coverage, and required security topics.
@@ -27,7 +27,7 @@ Validates the repository contract. Paths are resolved from the script's own loca
 ./scripts/validate_skill.sh
 ```
 
-`0` means no errors. `1` means at least one error. Warnings are printed but do not fail the run.
+`0` means no errors. `1` means at least one validation error. `2` means invalid invocation or an unsupported Bash version.
 
 ---
 
@@ -39,7 +39,7 @@ Runs positive and negative cases against disposable copies in a temporary direct
 ./scripts/test_skill_contract.sh
 ```
 
-Covers 31 cases: validator success/failure, missing references, broken routing, broken links, finding-schema drift, invalid metadata, missing security and version guidance, untracked/tracked Markdown discovery, exact package-script binding, non-executable scripts, frontmatter delimiters, and harvester behavior (empty diff, changed files, untracked files, staged-only changes, full audit, invalid ref, gofmt/go vet failure propagation, unavailable tools).
+Covers validator success and failure, missing references, broken routing, broken links, finding-schema drift, invalid metadata, missing security and version guidance, untracked/tracked Markdown discovery, exact package-script binding, non-executable scripts, frontmatter delimiters, and harvester behavior (empty diff, changed files, untracked files, staged-only changes, full audit, invalid ref, gofmt/go vet failure propagation, unavailable tools).
 
 ---
 
@@ -86,7 +86,7 @@ The validator checks the working-tree executable bit for:
 - `scripts/test_skill_contract.sh` — mode `0755`
 - `.husky/commit-msg` — mode `0755` (Git hook must be executable)
 
-Working-tree mode and Git index mode are separate. A `0755` working-tree file whose index entry is `100644` is **not** commit-ready: a normal `git commit` records the index mode. Use `git add <file>` to capture an intended mode change, and verify with `git ls-files --stage <file>`. This audit does not stage changes; see the Phase 1C report for the current index status.
+A normal commit records the mode in the Git index. Check it with `git ls-files --stage -- scripts/*.sh .husky/commit-msg`. In an archive without Git metadata the validator checks working-tree modes.
 
 ---
 

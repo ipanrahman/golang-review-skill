@@ -34,7 +34,7 @@ All review checks live in the [`references/`](references/) directory:
 
 When adding a new check, use this structure:
 
-```markdown
+````markdown
 ## X. Title of the Check
 
 ### Detection Rules:
@@ -53,7 +53,7 @@ When adding a new check, use this structure:
 
 - [ ] Do NOT flag if [specific valid condition] is met.
 
-```
+````
 
 ---
 

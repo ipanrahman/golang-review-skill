@@ -16,11 +16,11 @@ Review concurrent Go code for deadlocks, goroutine leaks, data races, and improp
 
 - **Unbuffered Channel Send upon Cancellation:** Spawning a goroutine that writes to an unbuffered or inadequately buffered channel when the parent function can return early (e.g. timeout, context cancel, or error).
 - **Missing `select` with `ctx.Done()`:** Goroutines waiting indefinitely on channel reads or I/O without listening for context cancellation.
-- **Unstopped `time.Ticker` / `time.Timer`:** `time.Tick` exposes no `Stop()` method, but that alone is not a leak on all versions.
-  - **Go < 1.23 modules:** timer and ticker channels are buffered and unreferenced `time.NewTimer`/`time.NewTicker`/`time.Tick` values can retain runtime resources if not stopped. Flag unstopped timers here.
-  - **Go 1.23–1.26 modules with `go 1.23.0` or later:** unreferenced timers and tickers are garbage-collected and timer channels are unbuffered. On toolchains 1.23–1.26, `GODEBUG=asynctimerchan=1` restores the old buffered-channel behavior; it does not restore the old collection behavior.
-  - **Go 1.27+:** `asynctimerchan` is permanently removed; time channels are always unbuffered and `GODEBUG=asynctimerchan=1` is rejected by the `go` command. Never recommend it. Collectability remains as in Go 1.23+.
-  - Check `go.mod`, the effective toolchain band, and any `GODEBUG` setting before reporting a leak. `Stop()` remains best practice on every version.
+- **Unstopped `time.Ticker` / `time.Timer`:** Check the effective toolchain and GODEBUG mode before reporting retention.
+  - **Go < 1.23 toolchains:** Channels are buffered. An unreferenced unstopped timer can be retained until it fires. An unstopped ticker, including `time.Tick`, can be retained indefinitely.
+  - **Go 1.23–1.26 toolchains:** A main module with `go 1.23.0` or later in `go.mod` defaults to synchronous channels and collection of unreferenced channel timers and tickers. Verify workspace and GODEBUG overrides. `asynctimerchan=1` restores buffered channels and old retention. Value 0 selects synchronous and collectable behavior, and value 2 selects buffered and collectable behavior.
+  - **Go 1.27+:** Timer channels are always unbuffered and unreferenced channel timers and tickers can be collected regardless of the `go` directive. `asynctimerchan` was removed. Old values fail in build directives and in the runtime environment.
+  - When a timer, ticker, or consumer goroutine remains reachable, trace shutdown and whether the producer must be stopped. [Go timer changes](https://go.dev/wiki/Go123Timer) · [GODEBUG compatibility](https://go.dev/doc/godebug)
 
 ```go
 // ❌ BAD: Goroutine leaks if ctx cancels before worker completes
@@ -85,8 +85,8 @@ func (c *Counter) Inc() {
 ### Detection Rules
 
 - **Go < 1.22:** Capturing loop variables by reference inside goroutines (`for _, item := range list { go func() { use(item) }() }`) captures the single shared loop variable.
-- **Go >= 1.22:** Loop variables have per-iteration scope. Goroutine captures are safe.
-- **False Positive Prevention:** Always inspect `go.mod`. If Go version is `>= 1.22`, **do not** flag loop variable capture in goroutines as a bug.
+- **Go >= 1.22:** Variables declared by the loop have per-iteration scope. An assignment to an existing variable can still share that variable across iterations.
+- **False Positive Prevention:** Check the module and per-file language version. On Go 1.22+, check whether the loop declares the variable or assigns to an existing one.
 
 ```go
 // ❌ BAD in Go < 1.22 (all goroutines may see the last item)
@@ -242,6 +242,6 @@ func GetConfig() (*Config, error) {
 ## False Positive Prevention Checklist
 
 - [ ] Do NOT flag `go func() { ... }` as a leak if it has a bounded, deterministic completion path (e.g., standard WaitGroup synchronization).
-- [ ] Do NOT flag loop variable captures if `go.mod` specifies Go version `1.22` or newer.
-- [ ] Do NOT flag `time.NewTicker`, `time.NewTimer`, or `time.Tick` as permanent uncollected leaks when the main module declares `go 1.23.0` or newer: unreferenced timers and tickers are garbage-collected, and `time.Tick` is collectable despite having no `Stop()` method. Do flag unstopped timers on Go < 1.23 modules. On toolchains 1.23–1.26, `GODEBUG=asynctimerchan=1` may restore buffered timer channels but not the old collection behavior. On Go 1.27+, the setting is removed and must not be recommended.
+- [ ] Verify that a captured variable is declared by the loop before relying on Go 1.22 per-iteration scope.
+- [ ] For `time.NewTimer`, `time.NewTicker`, and `time.Tick`, report retention only if the effective timer mode and reachability support it.
 - [ ] Do NOT flag lock-free patterns if atomic primitives (`sync/atomic`) are properly applied.

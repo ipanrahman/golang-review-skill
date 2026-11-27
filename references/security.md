@@ -142,7 +142,7 @@ w.Header().Set("X-Ref", ref)
 
 - **Evidence requirements:** The sink and its output context (HTML body, attribute, script, URL, header); proof the value is untrusted; whether `html/template` is used and whether `template.HTML`-family conversions bypass it.
 - **False-positive prevention:** Do not flag JSON responses with `Content-Type: application/json` that never render as HTML, but still check for JSON injection in script contexts. Do not flag `html/template` auto-escaping by itself. Do not flag already-sanitized HTML when the sanitizer policy is visible and allowlist-based. Do not claim a vulnerability from rendered output alone without showing the encoding context. `net/http` rejects CR/LF in header values at write time; do not claim CRLF response splitting solely from `Header.Set` with untrusted input.
-- **Go version:** `html/template` contextual escaping available in all supported versions. JavaScript template literal handling changed in Go 1.22; verify escaping behavior against the declared Go version before flagging template-literal cases.
+- **Go version:** `html/template` contextual escaping available in all supported versions. JavaScript template literal handling changed in Go 1.21 (also backported to Go 1.19.8 and 1.20.3). Go 1.23 re-enabled support and disabled the effect of `jstmpllitinterp`. Verify behavior on the effective toolchain.
 
 ---
 
@@ -326,7 +326,7 @@ nonce := make([]byte, aead.NonceSize())
 if _, err := rand.Read(nonce); err != nil { return err } // unique per (key, message)
 ciphertext := aead.Seal(nil, nonce, plaintext, nil)
 
-tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12} // default in Go 1.22+, explicit for older
+tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12} // Set the server policy explicitly.
 if subtle.ConstantTimeCompare([]byte(suppliedMAC), []byte(expectedMAC)) != 1 {
     return fmt.Errorf("invalid mac")
 }
@@ -334,7 +334,7 @@ if subtle.ConstantTimeCompare([]byte(suppliedMAC), []byte(expectedMAC)) != 1 {
 
 - **Evidence requirements:** Exact crypto call, algorithm parameters, key/nonce source, TLS config, and the security property at stake (confidentiality, integrity, authenticity, unpredictability).
 - **False-positive prevention:** Do not flag `math/rand` for simulations, test data, or jitter. `math/rand/v2` (Go 1.22+) seeds its top-level generator randomly but is documented as unsuitable for security-sensitive work; still require `crypto/rand` for secrets. Do not flag MD5/SHA-1 for non-security checksums such as cache ETags. Do not flag `InsecureSkipVerify` in `httptest` fixtures. Do not flag RSA PKCS#1 v1.15 in legacy protocol interop without assessing the specific padding-oracle exposure.
-- **Go version:** `crypto/ecdh` Go 1.20+. `math/rand/v2` Go 1.22+ (not a CSPRNG API). `crypto/tls` servers default to a TLS 1.2 minimum in Go 1.22; set `MinVersion` explicitly for older toolchains. AES-GCM and `crypto/subtle` available in all supported versions.
+- **Go version:** `crypto/ecdh` Go 1.20+. `math/rand/v2` Go 1.22+ (not a CSPRNG API). `crypto/tls` introduced a TLS 1.2 server minimum default in Go 1.22. Compatibility settings through Go 1.26 can restore the previous default via `tls10server=1`. Go 1.27 removed that setting. Set `MinVersion` explicitly when policy requires it. AES-GCM and `crypto/subtle` available in all supported versions.
 
 ---
 
@@ -470,7 +470,7 @@ if err != nil || !token.Valid {
 
 - **Evidence requirements:** The route/middleware chain, the source of identity, the authorization predicate, the data access query, and the denial path for each decision.
 - **False-positive prevention:** Do not flag a public endpoint that is intentionally unauthenticated. Do not flag a network-layer control as the only control when the application also exposes the endpoint directly. Do not flag `X-Forwarded-*` handling unless the value reaches a security decision and the proxy trust boundary is not enforced. Do not claim broken access control without showing the missing predicate and the affected object or function.
-- **Go version:** `net/http.ServeMux` method and wildcard patterns Go 1.22+; on older versions verify method checks explicitly. `Request.PathValue` Go 1.22+.
+- **Go version:** `net/http.ServeMux` supports method and wildcard patterns on Go 1.22+ when extended matching is enabled. Check effective `httpmuxgo121` compatibility behavior. `Request.PathValue` is available on Go 1.22+ toolchains.
 
 ---
 

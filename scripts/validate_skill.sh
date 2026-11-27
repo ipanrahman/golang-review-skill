@@ -11,6 +11,16 @@
 
 set -euo pipefail
 
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+    echo "validate_skill.sh requires Bash 4.4 or newer." >&2
+    exit 2
+fi
+if (( $# > 0 )); then
+    echo "Usage: validate_skill.sh" >&2
+    exit 2
+fi
+export GIT_OPTIONAL_LOCKS=0
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SKILL_FILE="${SKILL_ROOT}/SKILL.md"
@@ -53,6 +63,9 @@ CORE_FILES=(
     "LICENSE"
     "CONTRIBUTING.md"
     "package.json"
+    "pnpm-lock.yaml"
+    "pnpm-workspace.yaml"
+    ".husky/commit-msg"
     ".gitignore"
     ".github/copilot-instructions.md"
     ".github/workflows/validate.yml"
@@ -60,19 +73,13 @@ CORE_FILES=(
     "scripts/README.md"
     "scripts/review_diff.sh"
     "scripts/validate_skill.sh"
+    "scripts/validate_documents.cjs"
     "scripts/test_skill_contract.sh"
     "templates/finding-examples.md"
     "templates/review-report.md"
 )
 
 CATEGORY_PREFIXES=(GR-CONC GR-CORR GR-SEC GR-RES GR-PERF GR-ARCH GR-TEST GR-DEPS)
-SECURITY_SCOPES=(
-    "security.md:implementation"
-    "owasp-security.md:mapping"
-    "api-security.md:api"
-    "ai-agent-security.md:ai-agent"
-)
-
 # ------------------------------------------------------------------------------
 # 1. Structure
 # ------------------------------------------------------------------------------
@@ -91,122 +98,22 @@ for ref in "${REFERENCES[@]}"; do
         log_fail "Missing required reference: references/${ref}"
     fi
 done
-for script in validate_skill.sh review_diff.sh test_skill_contract.sh; do
-    if [[ -x "${SKILL_ROOT}/scripts/${script}" ]]; then
-        log_pass "Script is executable: scripts/${script}"
+for rel in scripts/validate_skill.sh scripts/review_diff.sh scripts/test_skill_contract.sh .husky/commit-msg; do
+    if [[ -x "${SKILL_ROOT}/${rel}" ]]; then
+        log_pass "Script is executable: ${rel}"
     else
-        log_fail "Script is not executable: scripts/${script}"
+        log_fail "Script is not executable: ${rel}"
     fi
-done
-
-# ------------------------------------------------------------------------------
-# Frontmatter helpers
-# ------------------------------------------------------------------------------
-fm_well_formed() {
-    awk '
-        NR == 1 { if ($0 != "---") bad = 1; next }
-        !bad && $0 == "---" { closed = 1; exit }
-        END { if (bad || !closed) exit 1 }
-    ' "$1"
-}
-
-fm_value() {
-    local key="$1" file="$2"
-    awk -v key="${key}" '
-        NR == 1 { inside = 1; next }
-        inside && $0 == "---" { exit }
-        inside && $0 ~ "^[[:space:]]*" key ":" {
-            sub(/^[[:space:]]*/, "", $0)
-            value = substr($0, length(key) + 2)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-            gsub(/^"|"$/, "", value)
-            print value
-            exit
-        }
-    ' "${file}"
-}
-
-check_frontmatter() {
-    local rel="$1"; shift
-    local path="${SKILL_ROOT}/${rel}"
-    [[ -f "${path}" ]] || return 0
-    if ! fm_well_formed "${path}"; then
-        log_fail "Frontmatter delimiters invalid: ${rel}"
-        return 0
-    fi
-    local key
-    for key in "$@"; do
-        if [[ -n "$(fm_value "${key}" "${path}")" ]]; then
-            log_pass "Frontmatter field '${key}' present: ${rel}"
+    if git -C "${SKILL_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        entry="$(git -C "${SKILL_ROOT}" ls-files --stage -- "${rel}")"
+        if [[ "${entry}" == 100755\ * ]]; then
+            log_pass "Git index mode 100755: ${rel}"
         else
-            log_fail "Frontmatter field '${key}' missing or empty: ${rel}"
+            log_fail "Git index mode must be 100755: ${rel}"
         fi
-    done
-}
-
-# ------------------------------------------------------------------------------
-# 2. Metadata and frontmatter
-# ------------------------------------------------------------------------------
-log_info "Checking skill metadata..."
-if [[ -f "${SKILL_FILE}" ]]; then
-    if [[ "$(fm_value name "${SKILL_FILE}")" == "golang-review" ]]; then
-        log_pass "SKILL.md name is golang-review"
-    else
-        log_fail "SKILL.md name must be 'golang-review'"
-    fi
-    local_description="$(fm_value description "${SKILL_FILE}")"
-    if [[ "${local_description}" == Use\ when* ]]; then
-        log_pass "SKILL.md description uses the 'Use when' trigger pattern"
-    else
-        log_fail "SKILL.md description must start with 'Use when'"
-    fi
-    check_frontmatter "SKILL.md" name description category
-    if awk 'NR == 1 { inside = 1; next } inside && $0 == "---" { exit } inside && $0 ~ /^[[:space:]]*triggers:/ { found = 1 } END { exit(found ? 0 : 1) }' "${SKILL_FILE}"; then
-        log_pass "Frontmatter field 'triggers' present: SKILL.md"
-    else
-        log_fail "Frontmatter field 'triggers' missing: SKILL.md"
-    fi
-fi
-
-log_info "Checking reference and template frontmatter..."
-for ref in "${REFERENCES[@]}"; do
-    check_frontmatter "references/${ref}" description tags
-done
-for tpl in finding-examples.md review-report.md; do
-    check_frontmatter "templates/${tpl}" description tags
-done
-
-log_info "Checking canonical security ownership (frontmatter scope)..."
-for entry in "${SECURITY_SCOPES[@]}"; do
-    rel="references/${entry%%:*}"
-    expected="${entry##*:}"
-    actual="$(fm_value scope "${SKILL_ROOT}/${rel}" || true)"
-    if [[ "${actual}" == "${expected}" ]]; then
-        log_pass "Canonical scope '${expected}' declared by ${rel}"
-    else
-        log_fail "Reference ${rel} must declare scope '${expected}' (found '${actual:-none}')"
     fi
 done
 
-# ------------------------------------------------------------------------------
-# 3. Routing rules
-# ------------------------------------------------------------------------------
-log_info "Checking explicit routing rules for every reference..."
-for ref in "${REFERENCES[@]}"; do
-    matches="$(grep -Fc "(references/${ref})" "${SKILL_FILE}" || true)"
-    if [[ "${matches}" -ne 1 ]]; then
-        log_fail "SKILL.md must contain exactly one routing link for references/${ref} (found ${matches})"
-        continue
-    fi
-    line="$(grep -F "(references/${ref})" "${SKILL_FILE}" || true)"
-    fields="$(printf '%s\n' "${line}" | awk -F'|' '{print NF}')"
-    activation="$(printf '%s\n' "${line}" | awk -F'|' '{v=$5; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v}')"
-    if [[ "${fields}" -lt 6 || -z "${activation}" || "${activation}" == "—" || "${activation}" == "-" ]]; then
-        log_fail "Routing rule for references/${ref} has no activation condition"
-    else
-        log_pass "Routing rule for references/${ref}: ${activation}"
-    fi
-done
 if grep -qi "security applicability screen" "${SKILL_FILE}"; then
     log_pass "Security applicability screen is required"
 else
@@ -241,18 +148,34 @@ add_md_file() {
     MD_SEEN+=("${rel}")
     MD_FILES+=("${rel}")
 }
+DOC_LIST="$(mktemp "${TMPDIR:-/tmp}/golang-review-docs.XXXXXX")"
+trap 'rm -f "${DOC_LIST}"' EXIT
 if git -C "${SKILL_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    while IFS= read -r -d '' rel; do
-        add_md_file "${rel#./}"
-    done < <(git -C "${SKILL_ROOT}" ls-files -z --cached --others --exclude-standard -- '*.md' || true)
-else
-    while IFS= read -r -d '' rel; do
-        add_md_file "${rel#./}"
-    done < <(cd "${SKILL_ROOT}" && find . -type f -name '*.md' \
-        -not -path './.git/*' -not -path './node_modules/*' \
-        -not -path '*/node_modules/*' -not -path './dist/*' -not -path './build/*' -print0)
+    if ! git -C "${SKILL_ROOT}" ls-files -z --cached --others --exclude-standard -- '*.md' > "${DOC_LIST}"; then
+        log_fail "Could not enumerate Markdown files with Git"
+    fi
+elif ! (cd "${SKILL_ROOT}" && find . -type f -name '*.md' \
+    -not -path './.git/*' -not -path './node_modules/*' \
+    -not -path '*/node_modules/*' -not -path './dist/*' -not -path './build/*' -print0) > "${DOC_LIST}"; then
+    log_fail "Could not enumerate Markdown files with find"
 fi
+while IFS= read -r -d '' rel; do
+    if [[ -f "${SKILL_ROOT}/${rel#./}" ]]; then
+        add_md_file "${rel#./}"
+    fi
+done < "${DOC_LIST}"
 log_pass "Markdown files discovered: ${#MD_FILES[@]} (tracked and untracked)"
+
+FRONTMATTER_FILES=(SKILL.md .cursor/rules/golang-review.mdc templates/finding-examples.md templates/review-report.md)
+for ref in "${REFERENCES[@]}"; do
+    FRONTMATTER_FILES+=("references/${ref}")
+done
+if printf '%s\0' "${MD_FILES[@]}" .cursor/rules/golang-review.mdc |
+   node "${SKILL_ROOT}/scripts/validate_documents.cjs" "${SKILL_ROOT}" "${FRONTMATTER_FILES[@]}"; then
+    log_pass "YAML frontmatter and rendered Markdown links are valid"
+else
+    log_fail "Frontmatter or rendered Markdown link validation failed"
+fi
 
 resolve_doc() {
     local from_dir="$1" target="$2"
@@ -274,16 +197,6 @@ for rel in "${MD_FILES[@]}"; do
     from_dir="$(dirname "${path}")"
     while IFS= read -r hit; do
         [[ -z "${hit}" ]] && continue
-        target="${hit#](}"; target="${target%)}"
-        target="${target%%#*}"; target="${target%%\?*}"
-        [[ -z "${target}" || "${target}" == http* || "${target}" == mailto:* ]] && continue
-        if ! resolve_doc "${from_dir}" "${target}"; then
-            log_fail "Broken Markdown link in ${rel}: ${target}"
-            BROKEN_LINKS=$((BROKEN_LINKS + 1))
-        fi
-    done < <(grep -oE '\]\([^)]+\)' "${path}" || true)
-    while IFS= read -r hit; do
-        [[ -z "${hit}" ]] && continue
         target="${hit#\`}"; target="${target%\`}"
         [[ "${target}" != *".md" ]] && continue
         if ! resolve_doc "${from_dir}" "${target}"; then
@@ -293,7 +206,7 @@ for rel in "${MD_FILES[@]}"; do
     done < <(grep -oE '`[A-Za-z0-9._/-]+\.md`' "${path}" || true)
 done
 if [[ "${BROKEN_LINKS}" -eq 0 ]]; then
-    log_pass "All internal Markdown references resolve"
+    log_pass "All named Markdown document references resolve"
 fi
 
 # ------------------------------------------------------------------------------
@@ -326,11 +239,6 @@ for prefix in "${CATEGORY_PREFIXES[@]}"; do
         log_fail "Category prefix missing from SKILL.md: ${prefix}"
     fi
 done
-if grep -R -n -E '\[ (High|Medium|Low) confidence \]' --include='*.md' "${SKILL_ROOT}" >/dev/null 2>&1; then
-    log_fail "Legacy confidence spelling found; use '[ High ]', '[ Medium ]', or '[ Low ]'"
-else
-    log_pass "Confidence token spelling is consistent"
-fi
 if grep -qE '^\[ P[0-3] \] \[ (High|Medium|Low) \] GR-[A-Z]+-[0-9]{3}:' \
         "${SKILL_ROOT}/templates/finding-examples.md" && \
    grep -qE '^\[ P[0-3] \] \[ (High|Medium|Low) \] GR-[A-Z]+-[0-9]{3}:' "${SKILL_FILE}"; then
@@ -355,6 +263,15 @@ ID_SCAN_FILES=(
 for ref in "${SKILL_ROOT}"/references/*.md; do
     if [[ -f "${ref}" ]]; then ID_SCAN_FILES+=("${ref}"); fi
 done
+if grep -qE '\[ (High|Medium|Low) confidence \]' "${ID_SCAN_FILES[@]}"; then
+    log_fail "Legacy confidence spelling found; use '[ High ]', '[ Medium ]', or '[ Low ]'"
+else
+    log_pass "Confidence token spelling is consistent"
+fi
+if grep -nE '^\[ P[^]]* \] \[ [^]]+ \] GR-' "${ID_SCAN_FILES[@]}" |
+   grep -vE ':\[ P[0-3] \] \[ (High|Medium|Low) \] GR-(CONC|CORR|SEC|RES|PERF|ARCH|TEST|DEPS)-[0-9]{3}: ' > "${DOC_LIST}"; then
+    log_fail "Invalid finding header: $(head -n 1 "${DOC_LIST}")"
+fi
 UNKNOWN_IDS="$(grep -hoE 'GR-[A-Z]+-[0-9]{3}' "${ID_SCAN_FILES[@]}" | sort -u \
     | grep -vE '^GR-(CONC|CORR|SEC|RES|PERF|ARCH|TEST|DEPS)-[0-9]{3}$' || true)"
 if [[ -n "${UNKNOWN_IDS}" ]]; then
@@ -448,7 +365,7 @@ for phrase in '**Language semantics**' '**Standard-library API availability**' \
               '**Runtime compatibility behavior**' 'Go < 1.22' 'Go >= 1.22' \
               'Go < 1.23' 'Go 1.27+' 'per-iteration scope' 'go 1.23.0' \
               'time.Tick' 'asynctimerchan=1' 'removed in Go 1.27' \
-              'always unbuffered' 'iter.Seq' 'os.OpenRoot' 'net/netip' \
+              'always unbuffered' 'old retention' 'iter.Seq' 'os.OpenRoot' 'net/netip' \
               'log/slog' 'slices'; do
     if grep -qF "${phrase}" "${SKILL_FILE}"; then
         log_pass "SKILL.md documents version-sensitive rule: ${phrase}"
@@ -466,7 +383,7 @@ for ref in concurrency-and-context.md testing-and-quality.md; do
     done
 done
 for phrase in 'go 1.23.0' 'time.Tick' 'asynctimerchan' 'go.mod' \
-              'Go < 1.23' 'Go 1.27+' 'always unbuffered' 'toolchains 1.23'; do
+              'Go < 1.23' 'Go 1.27+' 'always unbuffered' 'Go 1.23–1.26 toolchains' 'old retention'; do
     if grep -qF "${phrase}" "${SKILL_ROOT}/references/concurrency-and-context.md"; then
         log_pass "Concurrency reference documents timer gate: ${phrase}"
     else
@@ -501,19 +418,6 @@ fi
 log_info "Checking package metadata..."
 PKG="${SKILL_ROOT}/package.json"
 if [[ -f "${PKG}" ]]; then
-    if grep -q '"license"[[:space:]]*:[[:space:]]*"MIT"' "${PKG}" && \
-       grep -q '^MIT License' "${SKILL_ROOT}/LICENSE"; then
-        log_pass "Package license matches LICENSE (MIT)"
-    else
-        log_fail "package.json license does not match LICENSE (MIT)"
-    fi
-    for stale in '"main"' '"devEngines"'; do
-        if grep -q "${stale}" "${PKG}"; then
-            log_fail "package.json contains irrelevant metadata: ${stale}"
-        else
-            log_pass "package.json omits ${stale}"
-        fi
-    done
     if ! command -v node >/dev/null 2>&1; then
         log_fail "node is required to parse package.json; script bindings were not validated"
     else
@@ -536,6 +440,24 @@ const expected = {
     prepare: process.argv[6]
 };
 let bad = 0;
+if (!data || typeof data !== "object" || Array.isArray(data)) {
+    console.error("package.json must be a JSON object");
+    process.exit(1);
+}
+if (data.license !== "MIT" || !/^MIT License/m.test(fs.readFileSync(process.argv[7], "utf8"))) {
+    console.error("package.json license does not match LICENSE (MIT)");
+    bad = 1;
+}
+if (!/^pnpm@\d+\.\d+\.\d+$/.test(data.packageManager)) {
+    console.error("packageManager must pin an exact pnpm version");
+    bad = 1;
+}
+for (const key of ["main", "devEngines"]) {
+    if (Object.hasOwn(data, key)) {
+        console.error("package.json contains irrelevant metadata: " + key);
+        bad = 1;
+    }
+}
 for (const key of Object.keys(expected)) {
     const actual = data.scripts && data.scripts[key];
     if (actual === expected[key]) {
@@ -554,9 +476,9 @@ process.exit(bad ? 1 : 0);
 ' "${PKG}" \
               'bash scripts/test_skill_contract.sh' \
               'bash scripts/validate_skill.sh' \
-              "markdownlint '**/*.md'" \
-              "markdownlint --fix '**/*.md'" \
-              'husky' 2>&1)"; then
+              "markdownlint --dot '**/*.md'" \
+              "markdownlint --dot --fix '**/*.md'" \
+              'husky' "${SKILL_ROOT}/LICENSE" 2>&1)"; then
             pkg_status=0
         else
             pkg_status=$?
@@ -573,6 +495,7 @@ fi
 # 9. Markdown hygiene
 # ------------------------------------------------------------------------------
 log_info "Checking Markdown hygiene..."
+HYGIENE_START="${ERRORS}"
 for rel in "${MD_FILES[@]}"; do
     path="${SKILL_ROOT}/${rel}"
     [[ -f "${path}" ]] || continue
@@ -587,7 +510,7 @@ for rel in "${MD_FILES[@]}"; do
         log_fail "Unbalanced fenced code blocks: ${rel}"
     fi
 done
-log_pass "Markdown hygiene scan complete"
+[[ "${ERRORS}" -ne "${HYGIENE_START}" ]] || log_pass "Markdown hygiene scan complete"
 
 # ------------------------------------------------------------------------------
 # 10. Preserved architecture

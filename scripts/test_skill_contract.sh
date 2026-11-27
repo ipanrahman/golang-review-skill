@@ -44,6 +44,7 @@ copy_repo() {
     mkdir -p "${dest}"
     (cd "${SKILL_ROOT}" && tar -cf - --exclude='./.git' --exclude='./node_modules' --exclude='./.pnpm-store' --exclude='./.zvec-grep' --exclude='./docs/tasks' .) |
         tar -xf - -C "${dest}"
+    ln -s "${SKILL_ROOT}/node_modules" "${dest}/node_modules"
 }
 
 new_case() {
@@ -214,7 +215,7 @@ expect_validator "validator/invalid-frontmatter" 1 "description must start with"
 new_git_case untracked_broken_md
 printf '# New\n\n[broken](does-not-exist.md)\n' > "${CASE_DIR}/NEW_UNTRACKED.md"
 expect_validator "validator/untracked-markdown-broken-link" 1 \
-    'Broken Markdown link in NEW_UNTRACKED\.md: does-not-exist\.md'
+    'NEW_UNTRACKED\.md: Broken Markdown link: does-not-exist\.md'
 
 new_git_case untracked_valid_md
 printf '# New\n\n[ok](SKILL.md)\n' > "${CASE_DIR}/NEW_VALID.md"
@@ -226,8 +227,8 @@ git -C "${CASE_DIR}" add TRACKED_BAD.md
 git -C "${CASE_DIR}" commit -qm 'add tracked bad doc'
 printf '# Untracked\n\n[bad](missing-untracked.md)\n' > "${CASE_DIR}/UNTRACKED_BAD.md"
 expect_validator_multi "validator/tracked-and-untracked-discovery" 1 \
-    'Broken Markdown link in TRACKED_BAD\.md: missing-tracked\.md' \
-    'Broken Markdown link in UNTRACKED_BAD\.md: missing-untracked\.md'
+    'TRACKED_BAD\.md: Broken Markdown link: missing-tracked\.md' \
+    'UNTRACKED_BAD\.md: Broken Markdown link: missing-untracked\.md'
 
 new_case swapped_scripts
 awk '{ if ($0 ~ /"test":/) print "    \"test\": \"bash scripts/validate_skill.sh\","; else if ($0 ~ /"validate":/) print "    \"validate\": \"bash scripts/test_skill_contract.sh\","; else print }' \
@@ -250,6 +251,45 @@ awk 'NR > 1 && $0 == "---" && !done {done=1; next} {print}' \
     "${CASE_DIR}/SKILL.md" > "${CASE_DIR}/SKILL.md.tmp"
 mv "${CASE_DIR}/SKILL.md.tmp" "${CASE_DIR}/SKILL.md"
 expect_validator "validator/missing-frontmatter-delimiter" 1 'Frontmatter delimiters invalid: SKILL.md'
+
+new_case malformed_yaml
+awk '/^metadata:/ {print "metadata: ["; next} {print}' "${CASE_DIR}/SKILL.md" > "${CASE_DIR}/SKILL.md.tmp"
+mv "${CASE_DIR}/SKILL.md.tmp" "${CASE_DIR}/SKILL.md"
+expect_validator "validator/malformed-yaml" 1 'Invalid YAML frontmatter'
+
+new_case invalid_metadata_type
+awk '/^  triggers:/ {print "  triggers: [review]"; next} {print}' "${CASE_DIR}/SKILL.md" > "${CASE_DIR}/SKILL.md.tmp"
+mv "${CASE_DIR}/SKILL.md.tmp" "${CASE_DIR}/SKILL.md"
+expect_validator "validator/metadata-string-values" 1 'Skill metadata must map keys to strings'
+
+new_git_case rendered_links
+printf '# Links\n\n[missing](SKILL.md)\n\n[bad anchor](../SKILL.md#no-such-heading)\n' > "${CASE_DIR}/references/LINKS.md"
+expect_validator_multi "validator/rendered-paths-and-fragments" 1 \
+    'Broken Markdown link: SKILL.md' 'Broken Markdown link fragment: ../SKILL.md#no-such-heading'
+
+new_case nested_license
+node -e '
+const fs = require("node:fs");
+const filename = process.argv[1];
+const pkg = JSON.parse(fs.readFileSync(filename));
+pkg.license = "ISC";
+pkg.other = { license: "MIT" };
+fs.writeFileSync(filename, JSON.stringify(pkg));
+' "${CASE_DIR}/package.json"
+expect_validator "validator/license-top-level" 1 'license does not match LICENSE'
+
+new_case copilot_schema
+awk '{gsub(/\[ P1 \] \[ High \]/, "[ P9 ] [ High ]"); print}' \
+    "${CASE_DIR}/.github/copilot-instructions.md" > "${CASE_DIR}/copilot.tmp"
+mv "${CASE_DIR}/copilot.tmp" "${CASE_DIR}/.github/copilot-instructions.md"
+expect_validator "validator/copilot-finding-header" 1 'Invalid finding header.*copilot-instructions.md'
+
+new_git_case staged_hook_mode
+git -C "${CASE_DIR}" update-index --chmod=-x .husky/commit-msg
+expect_validator "validator/rejects-non-executable-index-mode" 1 'Git index mode must be 100755: .husky/commit-msg'
+chmod -x "${CASE_DIR}/.husky/commit-msg"
+expect_validator_multi "validator/rejects-non-executable-hook" 1 \
+    'Script is not executable: .husky/commit-msg' 'Git index mode must be 100755: .husky/commit-msg'
 
 # --- Harvester: diff mode ------------------------------------------------------
 EMPTY_REPO="$(new_git_repo empty_diff)"

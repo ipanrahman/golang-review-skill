@@ -11,27 +11,26 @@ These instructions apply when using GitHub Copilot to review Go code, write Go c
 
 ## Go Version Gates (Mandatory)
 
-Check `go.mod` for `go 1.xx` directive before reviewing. Use three axes: language semantics from the `go` directive; standard-library API availability from the toolchain; runtime compatibility behavior from the toolchain plus `go.mod` settings (`go` line, `GODEBUG`). A `toolchain` directive does not change the language version.
+Use the version rules in `SKILL.md`. The module directive and file build constraints determine language semantics. The selected toolchain determines API availability. The main module or workspace defaults and GODEBUG overrides affect runtime behavior.
 
-| Version | Rule |
-|---|---|
-| `< 1.22` | Flag loop variable capture in goroutines and `t.Parallel()` subtests. Require `tc := tc` shadowing. |
-| `>= 1.22` | Loop variables have per-iteration scope. **Do NOT flag** captures. |
-| `>= 1.23` | Iterators (`iter.Seq`, `iter.Seq2`) must check `yield` return: `if !yield(v) { return }`. Unreferenced timers are GC-collected. `asynctimerchan` exists only on toolchains 1.23–1.26. |
-| `>= 1.24` | Prefer `os.OpenRoot(base)` for path containment (kernel-level, TOCTOU-proof). Avoid `filepath.Clean`/`Rel` alone. |
-| `>= 1.27` | `asynctimerchan` removed permanently; timer channels always unbuffered and `asynctimerchan=1` is rejected by the `go` command. |
+- Go 1.22+ gives variables declared by the loop per-iteration scope. Assignment to a pre-existing variable can still share it across iterations.
+- On Go 1.23+ toolchains, review the `iter.Seq` and `iter.Seq2` yield contract. Check the minimum supported Go version before recommending new APIs.
+- On Go 1.24+ toolchains, prefer `os.OpenRoot` for path containment when supported by the project.
+- On toolchains before Go 1.23, timer channels are buffered and unreferenced unstopped timers or tickers may retain resources. On Go 1.23–1.26, check the effective GODEBUG setting. `asynctimerchan=1` restores buffering and old retention. On Go 1.27+, channels are always unbuffered and unreferenced channel timers/tickers can be collected regardless of the module directive.
 
 ## High-Impact Patterns (Always Check)
 
 ### Concurrency (GR-CONC)
+
 - Unbuffered channel send without `select { case <-ctx.Done() }`
 - Missing `defer cancel()` for `context.WithTimeout/WithCancel/WithDeadline`
 - `sync.Mutex` in value receiver or passed by value
-- Unstopped timers/tickers only on modules with `go` directive < 1.23; on Go 1.23+ modules unreferenced timers and tickers (including `time.Tick`) are GC-collected. `GODEBUG=asynctimerchan=1` exists only on toolchains 1.23–1.26; it is removed in Go 1.27+ and rejected by the `go` command.
+- Check timer/ticker lifetimes against effective runtime mode and reachability.
 - Iterator ignoring `yield` false return (Go 1.23+)
 - `sync.OnceValue`/`OnceValues` preferred over manual `sync.Once` (Go 1.21+)
 
 ### Security (GR-SEC)
+
 - SQL via `fmt.Sprintf`/concat → use parameterized queries (`$1`, `?`)
 - `exec.Command("sh", "-c", input)` → use direct args: `exec.Command("bin", "arg", input)`
 - Path traversal: `filepath.Clean` alone is insufficient. Use `os.Root` (1.24+) or `filepath.Rel` prefix check
@@ -41,17 +40,21 @@ Check `go.mod` for `go 1.xx` directive before reviewing. Use three axes: languag
 - Logging credentials in `slog` (password, token, secret, apiKey)
 
 ### Resource Management (GR-RES)
+
 - `defer resp.Body.Close()` before error check → nil panic
 - `defer f.Close()` in loop → use helper function
 - `db.BeginTx()` without `defer tx.Rollback()` → connection leak
 - `sql.Rows` without `defer rows.Close()` + `rows.Err()` check
 - HTTP server without timeouts → Slowloris DoS:
+
   ```go
   ReadHeaderTimeout: 5s, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s
   ```
+
 - Sub-slice retaining large backing array → use `copy()` to new slice
 
 ### Performance (GR-PERF)
+
 - Struct field ordering: 8-byte (int64, uint64, ptr) → 4-byte → 2-byte → 1-byte
 - String concat in loop → `strings.Builder` with `Grow()`
 - Custom loops for slice/map ops → `slices`/`maps` pkg (Go 1.21+)
@@ -78,6 +81,7 @@ Recommendation: <exact code fix>
 ## Automated Harvester
 
 Run before manual review for deterministic evidence:
+
 ```bash
 .agents/skills/golang-review/scripts/review_diff.sh [HEAD|branch]
 ```

@@ -15,7 +15,7 @@ Review Go tests for reliability, race conditions, edge case coverage, determinis
 ### Detection Rules
 
 - **Go < 1.22 Scoping Trap:** In Go versions earlier than 1.22, running subtests with `t.Parallel()` without local re-binding (`tc := tc`) causes all parallel subtests to run concurrently using the **last iteration's test case**.
-- **Go >= 1.22:** The loop variable has per-iteration scope. Do not flag parallel subtests as bugs if `go.mod` specifies Go `>= 1.22`.
+- **Go >= 1.22:** Variables declared by the loop have per-iteration scope. Check the effective per-file language version and whether the loop assigns to an existing variable with `=`.
 
 ```go
 // ❌ BAD in Go < 1.22: All subtests execute with the final test case
@@ -96,6 +96,6 @@ case <-time.After(2 * time.Second):
 
 ## False Positive Prevention Checklist
 
-- [ ] Do NOT flag `t.Parallel()` without `tc := tc` if `go.mod` specifies Go version `1.22` or newer.
+- [ ] On Go 1.22+, skip redundant shadowing when the loop declares the variable. Inspect existing variables assigned with `=`.
 - [ ] Do NOT flag simple unit tests for lack of mock interfaces if using real in-memory concrete structs is faster and clearer.
 - [ ] Do NOT demand 100% test coverage; focus on high-risk concurrency, edge cases, and business domain invariants.

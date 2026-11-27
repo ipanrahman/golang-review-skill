@@ -62,12 +62,14 @@ When building Go applications—especially when **vibe coding** with AI assistan
 │   ├── README.md                                   # Script documentation & safety guidelines
 │   ├── validate_skill.sh                           # Repository contract validator
 │   ├── test_skill_contract.sh                      # Validator and script regression tests
+│   ├── validate_documents.cjs                      # YAML and Markdown validation
 │   └── review_diff.sh                              # Read-only diff/full-audit evidence harvester
+├── pnpm-lock.yaml                                  # Locked development dependencies
 ├── package.json                                    # Development tooling only (no Node runtime needed)
 └── .github/workflows/validate.yml                  # CI gate: validator + regression tests
 ```
 
-Version gates are read from the target repository's `go.mod`; this skill itself has no Go or Node.js runtime dependency. The Node.js packages declared in `package.json` are development-only tooling for Markdown linting and commit-message checks.
+The review uses the target’s Go configuration and effective toolchain for version-sensitive rules. The skill can be read without Go or Node.js. The validator, Markdown lint, and commit-message tooling use the development dependencies in `package.json`.
 
 ---
 
@@ -110,7 +112,7 @@ User: "Review my staged changes in internal/worker/ before I commit."
 
 The agent will output a structured report following `templates/review-report.md`:
 
-```markdown
+````markdown
 [ P1 ] [ High ] GR-CONC-001: Goroutine leak on unbuffered channel upon timeout
 
 File: internal/worker/fetcher.go:44-52
@@ -132,7 +134,7 @@ ch := make(chan Result, 1)
 go func() { ch <- doWork() }()
 ```
 
-```
+````
 
 ---
 
@@ -144,12 +146,12 @@ A lightweight security applicability screen runs on every review. Detailed secur
 
 | Standard | Version | Official source |
 | :--- | :--- | :--- |
-| OWASP Top 10 | 2025 | https://owasp.org/Top10/2025/ |
-| OWASP API Security Top 10 | 2023 | https://owasp.org/www-project-api-security/ |
-| OWASP ASVS | 5.0.0 | https://asvs.owasp.org/ |
-| OWASP Top 10 for LLM Applications | 2026 | https://genai.owasp.org/top-10-for-llm-applications-2026/ |
-| OWASP Top 10 for Agentic Applications | 2026 | https://genai.owasp.org/top-10-for-agentic-applications-2026/ |
-| Go security & vulnerability management | current | https://go.dev/security/ · https://go.dev/doc/security/vuln/ |
+| OWASP Top 10 | 2025 | <https://owasp.org/Top10/2025/> |
+| OWASP API Security Top 10 | 2023 | <https://owasp.org/www-project-api-security/> |
+| OWASP ASVS | 5.0.0 | <https://asvs.owasp.org/> |
+| OWASP Top 10 for LLM Applications | 2026 | <https://genai.owasp.org/top-10-for-llm-applications-2026/> |
+| OWASP Top 10 for Agentic Applications | 2026 | <https://genai.owasp.org/top-10-for-agentic-applications-2026/> |
+| Go security & vulnerability management | current | <https://go.dev/security/> · <https://go.dev/doc/security/vuln/> |
 
 **Reference routing:**
 
@@ -186,9 +188,10 @@ The reviewer probes for `gosec`, `govulncheck`, `golangci-lint`, `go vet`, `gitl
 
 ## 🧪 Validating the Skill
 
-Run the built-in validator and its regression tests. Both work from any working directory and never modify the repository under test:
+Install the development dependencies with the pnpm version specified in `package.json`. The validator and regression suite require Bash 4.4+ and the installed Node.js dependencies. Invoke either script from another working directory using its absolute path.
 
 ```bash
+pnpm install --frozen-lockfile
 ./scripts/validate_skill.sh          # repository contract: files, routing, schema, metadata, version gates
 ./scripts/test_skill_contract.sh     # negative and positive tests using disposable temporary copies
 ```
@@ -203,7 +206,7 @@ To collect read-only evidence from a Go repository, use the harvester. Diff mode
 
 The harvester reports exact files scanned, probes tool availability, labels regex results as heuristic candidates, and exits non-zero when a deterministic check fails. See [`scripts/README.md`](scripts/README.md) for modes, statuses, and exit codes.
 
-CI runs these gates on every push and pull request: bash syntax checks, contract validation, 31 regression tests, `pnpm run lint:md`, and ShellCheck (`shellcheck -S warning scripts/*.sh`). ShellCheck and the Markdown linter may be unavailable in a local environment; that is a local limitation, not a relaxed CI requirement. `node` is required locally because the validator parses `package.json` with it.
+CI runs syntax checks, contract validation, regression tests, Markdown lint, and ShellCheck on pushes to `main` and pull requests targeting `main`.
 
 ---
 
