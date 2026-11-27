@@ -206,7 +206,7 @@ To collect read-only evidence from a Go repository, use the harvester. Diff mode
 
 The harvester reports exact files scanned, probes tool availability, labels regex results as heuristic candidates, and exits non-zero when a deterministic check fails. See [`scripts/README.md`](scripts/README.md) for modes, statuses, and exit codes.
 
-CI runs syntax checks, contract validation, regression tests, Markdown lint, and ShellCheck on pushes to `main` and pull requests targeting `main`.
+CI runs syntax checks, contract validation, regression tests, Markdown lint, and ShellCheck on pushes to `main` and pull requests targeting `main`. The workflow checks executable Git modes before testing and installs development dependencies from the lockfile.
 
 ---
 
